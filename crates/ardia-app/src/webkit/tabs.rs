@@ -886,6 +886,7 @@ impl AppCoordinator {
                         url: Some(url),
                         profile: Some(listed.profile_id.clone()),
                         opener: Some(tab),
+                        tree_intent: ardia_state::TreeIntent::FromPage,
                         background,
                         ..NewTab::default()
                     },
@@ -967,6 +968,7 @@ impl AppCoordinator {
                 profile: Some(profile),
                 opener,
                 background,
+                tree_intent: ardia_state::TreeIntent::FromPage,
                 by_page,
                 ..NewTab::default()
             },

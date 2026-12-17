@@ -958,6 +958,9 @@ pub const ROWS: &[Row] = &[
     row("tabs.showTabMenuButton", Tabs, "New tabs", "Show tab menu button", Toggle("showTabMenuButton"))
         .says("Use the chevron next to New Tab to see open tabs and reopen closed ones.")
         .keys("overflow menu hide chevron new tab arrow"),
+    row("tabs.treeTabs", Tabs, "New tabs", "Tree Tabs", Toggle("treeTabs"))
+        .says("Nest tabs opened from links. Hold Alt when starting a drag to use the original drop behavior.")
+        .keys("tree tabs nested tabs parent child branches"),
     row("tabs.shareTabsAcrossWindows", Tabs, "New tabs", "Share tabs across windows", Toggle("shareTabsAcrossWindows"))
         .says("Every window shows the same tabs, like Arc.")
         .keys("arc multiple windows same tabs sync windows shared sidebar unpinned"),

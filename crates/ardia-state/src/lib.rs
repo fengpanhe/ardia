@@ -63,6 +63,7 @@ pub mod sync_api;
 pub use ardia_sync_merge as sync_engine;
 pub mod sync_writes;
 pub mod tab_share;
+pub mod tab_tree;
 pub mod tabs;
 pub mod telemetry_hooks;
 pub mod text_fragment;
@@ -73,6 +74,7 @@ pub mod windows;
 
 pub use actions::{
     Action, ActionError, ChangeSet, GroupPatch, NewTab, Outcome, PageUpdate, ProfilePatch, Topics,
+    TreeIntent,
 };
 pub use ids::{
     BookmarkId, ContainerId, DownloadId, EntryId, GroupId, IdGen, ProfileId, RuleId, SplitId,

@@ -522,7 +522,9 @@ impl BrowserState {
     }
 
     pub fn hidden_empty_card(&self, tab: &Tab) -> bool {
-        self.new_tab_opens_bar() && self.is_empty_card_tab(tab)
+        self.new_tab_opens_bar()
+            && !(self.settings.tree_tabs && tab.tree.parent_id.is_some())
+            && self.is_empty_card_tab(tab)
     }
 
     pub fn view_tabs(&self, window: &str, profile: Option<&ProfileId>) -> Vec<&Arc<Tab>> {

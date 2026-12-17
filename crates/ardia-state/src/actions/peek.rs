@@ -142,12 +142,26 @@ impl Tx<'_> {
             .clone()
             .ok_or(ActionError::Invalid("there is no peek to open"))?;
         let tab = self.require_tab(&peek.tab_id)?;
-        let index = peek
+        let native_index = peek
             .source_tab_id
             .as_ref()
             .filter(|s| w.tab_ids.contains(*s))
             .map(|s| self.after_panes(&w, s))
             .unwrap_or_else(|| self.insertion_index(&w, &tab, false));
+        let tree = (self.s.settings.tree_tabs && w.kind.shows_sidebar())
+            .then(|| crate::tab_tree::TreeIndex::new(self.s, window, &tab.profile_id));
+        let parent = peek
+            .source_tab_id
+            .as_ref()
+            .and_then(|source| tree.as_ref()?.branch(source))
+            .map(|branch| (branch[0].id.clone(), branch.last().unwrap().position + 1));
+        let index = parent.as_ref().map_or_else(
+            || {
+                tree.as_ref()
+                    .map_or(native_index, |tree| tree.root_insertion(native_index))
+            },
+            |(_, index)| *index,
+        );
         let shown_top_app = w
             .active_tab_ids
             .get(&tab.profile_id)
@@ -155,6 +169,7 @@ impl Tx<'_> {
             .and_then(|id| self.shown_top_app(id));
         if let Some(t) = self.tab_mut(&peek.tab_id) {
             t.live.peek = false;
+            t.tree.parent_id = parent.map(|(id, _)| id);
             t.link_opener_id = t.opener_id.clone();
             t.unseen = behind;
             t.close_return_to = shown_top_app;

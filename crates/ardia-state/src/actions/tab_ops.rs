@@ -19,6 +19,10 @@ impl Tx<'_> {
         mut spec: NewTab,
     ) -> Result<TabId, ActionError> {
         let w = self.require_window(window)?;
+        let from_peek = spec
+            .opener
+            .as_ref()
+            .is_some_and(|id| self.s.tabs.get(id).is_some_and(|t| t.live.peek));
         spec.opener = spec.opener.and_then(|o| self.page_under_peek(o));
         if !w.kind.has_tabs() {
             return Err(ActionError::Invalid("this window doesn't hold tabs"));
@@ -60,8 +64,12 @@ impl Tx<'_> {
         });
         let mut tab = Tab::new(id.clone(), window.clone(), profile.clone(), "", self.now);
         tab.zoom = self.s.settings.page_zoom();
+        let restoring_tree = spec.tree_intent == TreeIntent::PreserveRestore;
         match spec.snapshot {
             Some(snapshot) => {
+                if restoring_tree {
+                    tab.tree = snapshot.tree.clone();
+                }
                 tab.apply_snapshot(*snapshot, self.now);
                 tab.profile_id = profile.clone();
                 tab.page = TabPage::IDLE;
@@ -102,6 +110,35 @@ impl Tx<'_> {
         tab.live.opened_by_page = spec.by_page;
         tab.close_return_to = shown_top_app.filter(|_| tab.pin.is_none());
         tab.unseen = spec.background;
+        let requested_parent = match &spec.tree_intent {
+            TreeIntent::ChildOf(id) => Some(id),
+            TreeIntent::FromPage if !from_peek => opener.as_ref(),
+            _ => None,
+        };
+        let tree = (self.s.settings.tree_tabs
+            && w.kind.shows_sidebar()
+            && !tab.is_pinned()
+            && !spec.opens_split
+            && (requested_parent.is_some()
+                || spec.after.is_some()
+                || spec.index.is_some()
+                || opener.is_some()
+                || self.s.settings.new_tab_position != NewTabPosition::Bottom
+                || crate::strip_mode::new_tab_position_in(self.s, window.as_str())
+                    != NewTabPosition::Bottom))
+            .then(|| crate::tab_tree::TreeIndex::new(self.s, window, &profile));
+        let parent = requested_parent
+            .and_then(|id| tree.as_ref()?.branch(id))
+            .map(|branch| (branch[0].id.clone(), branch.last().unwrap().position + 1));
+        if matches!(spec.tree_intent, TreeIntent::ChildOf(_)) && parent.is_none() {
+            return Err(ActionError::Invalid(
+                "the parent can no longer hold a child tab",
+            ));
+        }
+        if let Some((id, index)) = &parent {
+            tab.tree.parent_id = Some(id.clone());
+            spec.index = Some(*index);
+        }
         let adjacent = self.batch_tail.take().filter(|(tail, index)| {
             spec.index.is_none()
                 && spec.after.as_ref() == Some(tail)
@@ -146,6 +183,12 @@ impl Tx<'_> {
                     self.insertion_index(&w, &tab, spec.background)
                 }
             });
+        let index = if !restoring_tree && parent.is_none() {
+            tree.as_ref()
+                .map_or(index, |tree| tree.root_insertion(index))
+        } else {
+            index
+        };
         drop(w);
         Arc::make_mut(&mut self.s.tabs).insert(id.clone(), Arc::new(tab));
         self.note_tab(&id, Topics::TABS, false);
@@ -156,7 +199,9 @@ impl Tx<'_> {
                 .entry(profile.clone())
                 .or_insert_with(|| id.clone());
         }
-        if let Some(opener) = opener {
+        if parent.is_none()
+            && let Some(opener) = opener
+        {
             self.group_with_opener(&id, &opener, spec.background && !spec.opens_split);
         }
         if adjacent.is_some() {
@@ -270,6 +315,7 @@ impl Tx<'_> {
         if tab.live.peek {
             return;
         }
+        self.reveal_tree_tab(id);
         let holder = (!tab.url.is_empty() && !tab.page.has_page())
             .then(|| crate::pin_share::holder_of(self.s, id).cloned())
             .flatten();

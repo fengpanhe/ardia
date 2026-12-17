@@ -55,11 +55,14 @@ mod tab_ops;
 mod tidy_ops;
 mod tile_folders;
 mod top_app_mirror;
+mod tree_tabs;
 mod window_ops;
 mod window_placement;
 
 use crate::omnibox::url::same_page;
-pub use action::{Action, GroupPatch, GroupPlace, NewTab, PageUpdate, ProfileLane, ProfilePatch};
+pub use action::{
+    Action, GroupPatch, GroupPlace, NewTab, PageUpdate, ProfileLane, ProfilePatch, TreeIntent,
+};
 use changes::push_unique;
 pub(crate) use changes::settle_cast_popovers;
 pub use changes::{ChangeSet, Topics};
@@ -560,6 +563,22 @@ impl<'a> Tx<'a> {
             Action::SwitchProfile { window, profile } => self.switch_profile(&window, &profile),
             Action::PromoteLittleArdia { window } => self.promote_little(&window),
             Action::NewTab { window, tab } => self.new_tab(&window, tab).map(|_| ()),
+            Action::ToggleTabBranch { tab } => self.toggle_tab_branch(&tab),
+            Action::MoveTree {
+                tab,
+                window,
+                profile,
+                drop,
+            } => {
+                let source = self.require_listed_tab(&tab)?;
+                if source.window_id != window || source.profile_id != profile {
+                    return Err(ActionError::Invalid(
+                        "the branch moved out of this window or profile",
+                    ));
+                }
+                self.move_tree(&tab, drop)
+            }
+            Action::ChangeTreeLevel { tab, level } => self.change_tree_level(&tab, level),
             Action::ActivateTab { tab } => {
                 self.require_tab(&tab)?;
                 self.switch_to(&tab);
@@ -567,6 +586,17 @@ impl<'a> Tx<'a> {
             }
             Action::SelectTabAt { window, index } => self.select_at(&window, index),
             Action::CycleTab { window, delta } => self.cycle(&window, delta),
+            Action::CloseTabBranch {
+                tab,
+                descendants_only,
+            } => {
+                let tabs = self
+                    .s
+                    .tree_branch_tabs(&tab, descendants_only)
+                    .ok_or(ActionError::Invalid("the tab no longer has a branch"))?;
+                self.close_tabs(&tabs, false);
+                Ok(())
+            }
             Action::CloseTabs {
                 tabs,
                 last_closes_window,
@@ -1028,6 +1058,7 @@ impl BrowserState {
         }
         tx.window_restore = Some(WindowRestore::Session);
         tx.settle_pins(&empty, &HashSet::new());
+        tx.normalize_tab_trees(&empty, false);
         match tx.s.settings.on_launch() {
             OnLaunch::KeepTabsUnloaded => tx.show_fresh_tabs_at_load(),
             OnLaunch::KeepWindowsAndTabs | OnLaunch::StartFresh => tx.activate_shown_at_load(),
@@ -1093,6 +1124,11 @@ impl BrowserState {
             self.refresh_frozen_count();
         }
         let out = self.finish_settling(prev, now, out, false);
+        let mut tx = Tx::new(&mut self, now, ids);
+        tx.out = out;
+        tx.normalize_tab_trees(prev, tracked);
+        let out = tx.out;
+        crate::closed::fingerprint_fresh_clears(&mut self, prev);
         (self, out)
     }
 
@@ -1127,7 +1163,6 @@ impl BrowserState {
         ) {
             out.changes.note(Topics::CHROME, false);
         }
-        crate::closed::fingerprint_fresh_clears(next, prev);
         if crate::pin_tables::settle_pin_tables(next, prev) {
             out.changes.note(Topics::PINS, false);
         }

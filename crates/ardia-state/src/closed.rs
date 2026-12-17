@@ -733,6 +733,7 @@ pub struct ClearedTabs {
     pub entries: Vec<ClosedTab>,
     pub closed_entry_ids: Vec<EntryId>,
     pub tab_order: Vec<TabId>,
+    pub trees: std::collections::HashMap<TabId, crate::tabs::TreeMeta>,
     pub groups: Vec<TabGroup>,
     pub splits: Vec<SplitView>,
     pub selected: Option<TabId>,
@@ -763,7 +764,7 @@ pub fn window_fingerprint(
                 .is_none_or(|t| t.profile_id == *profile)
         })
         .map(|id| match state.tab(id.as_str()) {
-            Some(t) => format!("{id} {:?}", t.pin),
+            Some(t) => format!("{id} {:?} {:?}", t.pin, t.tree),
             None => id.to_string(),
         })
         .collect();

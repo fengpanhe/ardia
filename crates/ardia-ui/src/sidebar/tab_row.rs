@@ -872,10 +872,19 @@ fn attach_row_drag_with(
         let props = source.snapshot();
         let c = props.chrome().ink();
         let mut ghost = Ghost::new(&c, &tab, DragKind::Row, drag::row_ghost_width(&c), tile);
+        let selected = begin_drops.moving_with(&id);
+        let tree = c.sections.tree.as_ref().filter(|tree| {
+            !window.modifiers().alt && selected.len() < 2 && tree.row(&id).is_some()
+        });
+        ghost.count = tree
+            .and_then(|tree| tree.branch(&id))
+            .map_or(selected.len().max(1), <[_]>::len);
         drag::begin(&key, &id, DragKind::Row, &begin_drops, grab, &ghost);
+        if let Some(tree) = tree {
+            drag::carry_tree(&key, tree);
+        }
         hover_card::dismiss(&key, window, cx);
         window.refresh();
-        ghost.count = begin_drops.moving_with(&id).len().max(1);
         ghost.card = ghost.card.snapped(window);
         cx.new(|_| ghost.view())
     })
@@ -1034,11 +1043,68 @@ pub fn row_in_motion(c: &Chrome, key: &TabId) -> bool {
 }
 
 pub fn tab_row(c: &Chrome, tab: &Arc<Tab>, depth: usize) -> AnyElement {
+    tree_tab_row(c, tab, depth, None)
+}
+
+fn branch_button(c: &Chrome, tab: &Tab, indent: f32, descendants: usize) -> AnyElement {
+    let collapsed = tab.tree.collapsed;
+    let action = crate::i18n::t(if collapsed {
+        "Expand Branch"
+    } else {
+        "Collapse Branch"
+    });
+    let label = format!("{action} ({descendants})");
+    let chevron = if collapsed {
+        Icon::ChevronRight
+    } else {
+        Icon::ChevronDown
+    };
+    let emit = c.emit.clone();
+    let id = tab.id.clone();
+    div()
+        .id(row_id("tab-branch", tab.id.as_str()))
+        .a11y_button(label.clone())
+        .tooltip(tooltip(label.into(), c.p))
+        .absolute()
+        .left(px(sidebar::ROW_CONTENT_LEFT + indent - 2.0))
+        .top_0()
+        .bottom_0()
+        .w(px(16.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_color(c.p.text_secondary)
+        .child(icon(chevron, 12.0, c.p.text_secondary))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            emit.send(
+                Msg::Store(ardia_state::Action::ToggleTabBranch { tab: id.clone() }),
+                window,
+                cx,
+            );
+        })
+        .into_any_element()
+}
+
+pub(super) fn tree_tab_row(
+    c: &Chrome,
+    tab: &Arc<Tab>,
+    depth: usize,
+    tree_descendants: Option<usize>,
+) -> AnyElement {
     note_row_built();
     let active = c.is_active(&tab.id);
     let selected = !active && c.is_selected(&tab.id);
     let renaming = c.renaming_tab(&tab.id);
-    let indent = depth as f32 * sidebar::GROUP_INDENT;
+    let depth_indent = depth as f32 * sidebar::GROUP_INDENT;
+    let indent = depth_indent
+        + if tree_descendants.is_some() {
+            16.0
+        } else {
+            0.0
+        };
+    let descendants = tree_descendants.unwrap_or_default();
     let title = SharedString::from(shown_title(c, tab));
     let favicon = c.favicon(tab);
     let container = row_look::container_mark(c.state, tab);
@@ -1114,6 +1180,9 @@ pub fn tab_row(c: &Chrome, tab: &Arc<Tab>, depth: usize) -> AnyElement {
                 }),
             )
         })
+        .when(descendants > 0, |row| {
+            row.child(branch_button(c, tab, depth_indent, descendants))
+        })
         .on_mouse_down(MouseButton::Left, pick(c, tab, defer_pick))
         .on_mouse_up(MouseButton::Left, |_, _, _| {
             crate::press_telemetry::note_press_released()
@@ -1139,6 +1208,15 @@ pub fn tab_row(c: &Chrome, tab: &Arc<Tab>, depth: usize) -> AnyElement {
             .children(pip_button(c, tab))
             .children(speaker(c, tab))
             .child(title_element_with(c, tab, active, title.clone(), marks))
+            .when(descendants > 0 && tab.tree.collapsed, |row| {
+                row.child(
+                    div()
+                        .flex_none()
+                        .text_size(px(11.0))
+                        .text_color(c.p.text_secondary)
+                        .child(descendants.to_string()),
+                )
+            })
             .child(close_slot(c, tab, active, renaming, hovered)),
         Some(look) => this
             .child(

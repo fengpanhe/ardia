@@ -57,6 +57,10 @@ impl BrowserState {
             return self.tear_off(tabs, *frame, now, ids);
         }
         let activation = self.is_fast_activate(&action);
+        let tree_move = match &action {
+            Action::MoveTree { tab, .. } | Action::ChangeTreeLevel { tab, .. } => Some(tab.clone()),
+            _ => None,
+        };
         let mut next = self.clone();
         let mut tx = Tx::new(&mut next, now, ids);
         if self.is_fast_live_update(&action) {
@@ -71,7 +75,29 @@ impl BrowserState {
         }
         let moved = std::mem::take(&mut tx.sidebar_moves);
         let restore = tx.window_restore;
-        Ok(next.settled_with(self, now, ids, Some(out), &moved, restore))
+        let expected = tree_move.as_ref().map(|id| {
+            let tab = &next.tabs[id];
+            (
+                next.windows[&tab.window_id].clone(),
+                tab.tree.parent_id.clone(),
+            )
+        });
+        let (next, out) = next.settled_with(self, now, ids, Some(out), &moved, restore);
+        if let Some((id, (window, parent))) = tree_move.zip(expected)
+            && (next
+                .tabs
+                .get(&id)
+                .is_none_or(|tab| tab.tree.parent_id != parent)
+                || next
+                    .windows
+                    .get(&window.id)
+                    .is_none_or(|w| w.tab_ids != window.tab_ids))
+        {
+            return Err(ActionError::Invalid(
+                "native tab placement conflicts with the tree drop",
+            ));
+        }
+        Ok((next, out))
     }
 
     pub(crate) fn reduce_batch(

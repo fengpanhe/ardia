@@ -2477,5 +2477,15 @@
  "Removes it and the access you gave it. Its data stays.": "移除它以及你授予它的访问权限。其数据会保留。",
  "It's deleted from Ardia's plugins folder along with the access you gave it. Its data stays.": "它将从 Ardia 的插件文件夹中删除，你授予它的访问权限也会一并移除。其数据会保留。",
  "Needs attention": "需要处理",
- "No special access: it only keeps its own data": "无特殊访问权限：它只保存自己的数据"
+ "No special access: it only keeps its own data": "无特殊访问权限：它只保存自己的数据",
+ "Tree Tabs": "树形标签页",
+ "Nest tabs opened from links. Hold Alt when starting a drag to use the original drop behavior.": "将链接打开的新标签页嵌套在来源标签页下。开始拖动时按住 Alt 可使用原有拖放行为。",
+ "New Child Tab": "新建子标签页",
+ "Detach to Root": "移到顶层",
+ "Promote": "提升一级",
+ "Indent": "降低一级",
+ "Expand Branch": "展开分支",
+ "Collapse Branch": "折叠分支",
+ "Close Branch": "关闭分支",
+ "Close Descendants": "关闭所有下级标签页"
 }

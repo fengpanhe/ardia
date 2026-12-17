@@ -959,7 +959,7 @@ fn native_rows(
                     this.child(tab_row::new_tab_row(c, false))
                 })
                 .when(!sections.unpinned.is_empty(), |this| {
-                    this.child(unpinned_rows(c, &sections.unpinned, list, viewport_hint))
+                    this.child(unpinned_rows(c, list, viewport_hint))
                 })
                 .when(inline_new_tab && new_tab_shown && !new_tab_at_top, |this| {
                     this.child(tab_row::sliding_new_tab_row(c))
@@ -1045,7 +1045,6 @@ pub(crate) fn motion_rows(c: &Chrome) -> MotionRows {
 
 fn unpinned_rows(
     c: &Chrome,
-    entries: &[model::Entry],
     (key, handle): (&str, &gpui::ScrollHandle),
     viewport_hint: f32,
 ) -> AnyElement {
@@ -1064,10 +1063,10 @@ fn unpinned_rows(
         SharedString::from(format!("sidebar-rows:{key}")),
         handle,
     )
-    .items_with(revision, entries.len(), |ix| {
+    .items_with(revision, c.sections.visible_unpinned_len(), |ix| {
         crate::primitives::virtual_list::VirtualItem::new(
-            entry_key(&entries[ix]),
-            model::entry_height(c.state, window, &entries[ix]),
+            entry_key(c.sections.visible_unpinned(ix)),
+            model::entry_height(c.state, window, c.sections.visible_unpinned(ix)),
         )
     })
     .gap(sidebar::row_gap())
@@ -1076,7 +1075,7 @@ fn unpinned_rows(
     .viewport_hint(viewport_hint)
     .render_all(everything)
     .scope(SharedString::from(window.to_owned()))
-    .render(|ix, _| group_list::entry(c, &entries[ix], &moving))
+    .render(|ix, _| group_list::entry(c, c.sections.visible_unpinned(ix), &moving))
 }
 
 fn empty_area(c: &Chrome, key: &str, docked: bool) -> AnyElement {

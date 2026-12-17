@@ -165,6 +165,7 @@ pub fn may_warn(action: &Action) -> bool {
         action,
         Action::CloseWindow { .. }
             | Action::CloseTabs { .. }
+            | Action::CloseTabBranch { .. }
             | Action::CloseGroup { .. }
             | Action::MoveTabsToProfile { .. }
             | Action::DropTabsInProfile { .. }
@@ -415,6 +416,30 @@ pub fn warning_for(state: &BrowserState, next: &BrowserState, action: &Action) -
     match action {
         Action::CloseWindow { window } => window_warning(state, next, window),
         Action::CloseTabs { tabs, .. } => last_tab_warning(state, next, tabs),
+        Action::CloseTabBranch {
+            tab,
+            descendants_only,
+        } => {
+            let root = state.tabs.get(tab)?;
+            let closing: Vec<_> = state
+                .tree_branch_tabs(tab, *descendants_only)?
+                .into_iter()
+                .filter(|id| !next.tabs.contains_key(id))
+                .collect();
+            (!closing.is_empty()).then(|| Warning {
+                kind: WarningKind::ClosingTabGroup,
+                window: Some(root.window_id.clone()),
+                title: format!("Close {}?", plural(closing.len(), "tab")),
+                message: if *descendants_only {
+                    "This closes the child tabs in the branch.".to_owned()
+                } else {
+                    "This closes the tab and its entire branch.".to_owned()
+                },
+                confirm: "Close Tabs".to_owned(),
+                suppression: "",
+                closing,
+            })
+        }
         Action::CloseGroup { group } => group_warning(state, group.as_str()),
         Action::MoveTabsToProfile { tabs, profile, .. }
         | Action::DropTabsInProfile { tabs, profile, .. } => move_warning(state, tabs, profile),
@@ -543,8 +568,10 @@ impl AppCoordinator {
         {
             use ardia_engine::macos::dialogs::Alert;
             let mut alert =
-                Alert::confirm(&warning.title, &warning.message, &warning.confirm, CANCEL)
-                    .suppression(warning.suppression);
+                Alert::confirm(&warning.title, &warning.message, &warning.confirm, CANCEL);
+            if !warning.suppression.is_empty() {
+                alert = alert.suppression(warning.suppression);
+            }
             if let Some(tag) = &dismissable_as {
                 alert = alert.dismissable_as(tag);
             }

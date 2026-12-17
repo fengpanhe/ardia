@@ -80,9 +80,24 @@ pub struct Sections {
     pub structural_generation: u64,
     pub(super) strip: std::sync::OnceLock<Arc<super::tab_strip::StripRows>>,
     pub profile: Option<ardia_state::ProfileId>,
+    pub(super) tree: Option<Rc<ardia_state::tab_tree::TreeIndex>>,
+    visible_unpinned: Option<Vec<usize>>,
 }
 
 impl Sections {
+    pub(super) fn visible_unpinned_len(&self) -> usize {
+        self.visible_unpinned
+            .as_ref()
+            .map_or(self.unpinned.len(), Vec::len)
+    }
+
+    pub(super) fn visible_unpinned(&self, index: usize) -> &Entry {
+        &self.unpinned[self
+            .visible_unpinned
+            .as_ref()
+            .map_or(index, |rows| rows[index])]
+    }
+
     pub fn ordered_tabs(&self) -> Vec<TabId> {
         let mut out: Vec<TabId> = self.tiles.iter().map(|t| t.id.clone()).collect();
         for entry in self.pinned.iter().chain(&self.unpinned) {
@@ -250,6 +265,7 @@ struct SectionsMemo {
     groups: Arc<ardia_state::groups::Groups>,
     splits: Arc<ardia_state::state::SplitMap>,
     hides_empty_cards: bool,
+    tree_tabs: bool,
     sections: Rc<Sections>,
 }
 
@@ -299,6 +315,7 @@ pub fn shared_sections_for(
             if Arc::ptr_eq(&previous.window, view)
                 && Arc::ptr_eq(&previous.groups, &state.groups)
                 && Arc::ptr_eq(&previous.splits, &state.splits)
+                && previous.tree_tabs == state.settings.tree_tabs
                 && previous.hides_empty_cards == state.new_tab_opens_bar()
                 && previous.refresh_tabs(state)
             {
@@ -323,6 +340,7 @@ pub fn shared_sections_for(
             groups: Arc::clone(&state.groups),
             splits: Arc::clone(&state.splits),
             hides_empty_cards: state.new_tab_opens_bar(),
+            tree_tabs: state.settings.tree_tabs,
             sections: Rc::clone(&sections),
         });
         sections
@@ -358,7 +376,9 @@ impl SectionsMemo {
                 return false;
             }
             if &new.profile_id == profile {
-                if new.live.peek != old.live.peek
+                if (self.tree_tabs
+                    && (new.tree != old.tree || new.live_item.is_some() != old.live_item.is_some()))
+                    || new.live.peek != old.live.peek
                     || state.hidden_empty_card(new) != state.hidden_empty_card(old)
                     || has_sidebar_row(state, new) != has_sidebar_row(state, old)
                 {
@@ -413,13 +433,29 @@ fn build_sections(
     profile: Option<&ardia_state::ProfileId>,
 ) -> Sections {
     let tabs = state.view_tabs(window, profile);
+    let tree = state
+        .window(window)
+        .filter(|w| w.kind.shows_sidebar() && state.settings.tree_tabs)
+        .map(|w| {
+            Rc::new(ardia_state::tab_tree::TreeIndex::new(
+                state,
+                &w.id,
+                profile.unwrap_or(&w.profile_id),
+            ))
+        });
     let pinned_members = groups::pinned_group_members(&state.groups);
     let mut tiles = Vec::new();
     let mut pinned = Vec::new();
     let mut unpinned = Vec::new();
     for tab in tabs
         .into_iter()
-        .filter(|t| has_sidebar_row(state, t))
+        .filter(|t| {
+            has_sidebar_row(state, t)
+                || tree
+                    .as_ref()
+                    .and_then(|tree| tree.row(&t.id))
+                    .is_some_and(|row| row.descendants > 0)
+        })
         .cloned()
     {
         match &tab.pin {
@@ -429,9 +465,22 @@ fn build_sections(
             None => unpinned.push(tab),
         }
     }
+    let unpinned = build(state, &unpinned);
+    let visible_unpinned = tree.as_ref().map(|tree| {
+        unpinned
+            .iter()
+            .enumerate()
+            .filter_map(|(i, entry)| match entry {
+                Entry::Tab { tab, .. } if tree.row(&tab.id).is_some_and(|row| !row.visible) => None,
+                _ => Some(i),
+            })
+            .collect()
+    });
     Sections {
         pinned: build(state, &pinned),
-        unpinned: build(state, &unpinned),
+        unpinned,
+        tree,
+        visible_unpinned,
         tiles,
         generation: 0,
         structural_generation: 0,

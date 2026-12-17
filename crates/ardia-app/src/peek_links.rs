@@ -487,6 +487,7 @@ impl AppCoordinator {
                 profile: Some(profile.clone()),
                 require_profile: Some(profile),
                 opener: Some(tab.clone()),
+                tree_intent: ardia_state::TreeIntent::FromPage,
                 background: true,
                 ..ardia_state::actions::NewTab::default()
             },

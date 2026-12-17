@@ -39,6 +39,7 @@ fn launch_stamped(doc: &Value, state: &ardia_state::state::BrowserState) -> Valu
         settings
             .entry("tabStripMode")
             .or_insert_with(|| json!("classic"));
+        settings.entry("treeTabs").or_insert_with(|| json!(false));
     }
     let stamp = |row: &mut Value| {
         let listed = row.get("id").and_then(Value::as_str).map(str::to_owned);

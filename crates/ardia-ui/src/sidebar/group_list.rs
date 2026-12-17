@@ -44,7 +44,7 @@ use crate::sidebar::list_motion;
 use crate::sidebar::model::{
     Entry, FoldedRows, entry_height, folded_height, head_gap, members_pad_bottom,
 };
-use crate::sidebar::tab_row::{row_id, row_key, split_row, tab_row};
+use crate::sidebar::tab_row::{row_id, row_key, split_row};
 use crate::window::chrome::{Chrome, TabDrag};
 use motion::group_ui;
 
@@ -946,17 +946,25 @@ fn entry_at(
             let live = crate::sidebar::tab_row::row_in_motion(c, &tab.id);
             let tab = Arc::clone(tab);
             let wraps = chrome_slots::revision(SlotId::SidebarTabRow);
+            let branch = c.sections.tree.as_ref().and_then(|tree| tree.row(&tab.id));
+            let depth = branch.map_or(0, |row| row.depth.min(6));
+            let descendants = branch.map(|row| row.descendants);
+            let structure = descendants.map_or(0, |count| {
+                (depth as u64).rotate_left(8) ^ (count as u64 + 1)
+            });
             crate::window::parts::sidebar_part(
                 c,
                 row_key("row", tab.id.as_str()),
-                crate::window::parts::tab_deps([&tab]) ^ wraps.rotate_left(29),
+                crate::window::parts::tab_deps([&tab])
+                    ^ wraps.rotate_left(29)
+                    ^ structure.rotate_left(43),
                 live || resizing,
                 move |c| {
                     chrome_slots::compose(
                         SlotId::SidebarTabRow,
                         c.window.id.as_str(),
                         Some(tab.id.as_str()),
-                        || tab_row(c, &tab, 0),
+                        || crate::sidebar::tab_row::tree_tab_row(c, &tab, depth, descendants),
                     )
                 },
             )

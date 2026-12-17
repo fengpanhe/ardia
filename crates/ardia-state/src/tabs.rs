@@ -88,9 +88,33 @@ pub struct TabLive {
     pub opened_by_page: bool,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct TreeMeta {
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "json::lenient"
+    )]
+    pub parent_id: Option<TabId>,
+    #[serde(deserialize_with = "json::lenient")]
+    pub collapsed: bool,
+}
+
+impl TreeMeta {
+    fn is_default(&self) -> bool {
+        self.parent_id.is_none() && !self.collapsed
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Tab {
+    #[serde(
+        default,
+        skip_serializing_if = "TreeMeta::is_default",
+        deserialize_with = "json::lenient"
+    )]
+    pub tree: TreeMeta,
     pub id: TabId,
     pub window_id: WindowId,
     pub profile_id: ProfileId,
@@ -266,6 +290,7 @@ impl Tab {
 
     pub fn differs_only_in_page_details(&self, other: &Tab) -> bool {
         let Tab {
+            tree,
             id,
             window_id,
             profile_id,
@@ -300,6 +325,7 @@ impl Tab {
         !live.peek
             && !other.live.peek
             && url.is_empty() == other.url.is_empty()
+            && *tree == other.tree
             && *id == other.id
             && *window_id == other.window_id
             && *profile_id == other.profile_id
@@ -339,6 +365,7 @@ impl Tab {
             TabPage::loaded_at(&url)
         };
         Tab {
+            tree: TreeMeta::default(),
             id,
             window_id,
             profile_id,
@@ -507,6 +534,7 @@ impl Tab {
 
     pub fn snapshot(&self) -> TabSnapshot {
         TabSnapshot {
+            tree: TreeMeta::default(),
             url: self.url.clone(),
             title: self.title.clone(),
             favicon: self.favicon.clone(),
@@ -526,6 +554,13 @@ impl Tab {
         }
     }
 
+    pub(crate) fn recovery_snapshot(&self) -> TabSnapshot {
+        TabSnapshot {
+            tree: self.tree.clone(),
+            ..self.snapshot()
+        }
+    }
+
     pub fn row_is_valid(row: &Value) -> bool {
         let Some(fields) = row.as_object() else {
             return false;
@@ -540,6 +575,12 @@ impl Tab {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TabSnapshot {
+    #[serde(
+        default,
+        skip_serializing_if = "TreeMeta::is_default",
+        deserialize_with = "json::lenient"
+    )]
+    pub tree: TreeMeta,
     #[serde(deserialize_with = "url_from_disk")]
     pub url: String,
     #[serde(default, deserialize_with = "json::lenient")]

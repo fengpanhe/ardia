@@ -2644,6 +2644,11 @@ impl AppCoordinator {
                 container: container.clone(),
                 background: opened_behind(disposition) || splits,
                 opens_split: splits,
+                tree_intent: if by_page {
+                    ardia_state::TreeIntent::FromPage
+                } else {
+                    ardia_state::TreeIntent::Root
+                },
                 by_page,
                 ..NewTab::default()
             },

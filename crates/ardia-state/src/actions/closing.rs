@@ -329,7 +329,7 @@ impl Tx<'_> {
         ClosedTab {
             kind: crate::closed::ClosedKind::Tab,
             id: self.ids.entry("ct"),
-            tab: tab.snapshot(),
+            tab: tab.recovery_snapshot(),
             tab_id: Some(tab.id.clone()),
             restore_from: tab.page.pending_restore().map(str::to_owned),
             close_batch: batch.map(str::to_owned),

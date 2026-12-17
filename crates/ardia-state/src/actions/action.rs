@@ -51,6 +51,16 @@ pub struct NewTab {
     pub opens_split: bool,
     pub container: Option<ContainerId>,
     pub by_page: bool,
+    pub tree_intent: TreeIntent,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum TreeIntent {
+    #[default]
+    Root,
+    FromPage,
+    ChildOf(TabId),
+    PreserveRestore,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -126,6 +136,19 @@ pub enum Action {
         window: WindowId,
         tab: NewTab,
     },
+    ToggleTabBranch {
+        tab: TabId,
+    },
+    MoveTree {
+        tab: TabId,
+        window: WindowId,
+        profile: ProfileId,
+        drop: crate::tab_tree::TreeDrop,
+    },
+    ChangeTreeLevel {
+        tab: TabId,
+        level: crate::tab_tree::TreeLevel,
+    },
     ActivateTab {
         tab: TabId,
     },
@@ -136,6 +159,10 @@ pub enum Action {
     CycleTab {
         window: WindowId,
         delta: i32,
+    },
+    CloseTabBranch {
+        tab: TabId,
+        descendants_only: bool,
     },
     CloseTabs {
         tabs: Vec<TabId>,

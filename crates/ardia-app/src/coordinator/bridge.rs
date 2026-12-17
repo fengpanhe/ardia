@@ -209,6 +209,7 @@ pub struct Bridge {
     pub path_pickers: crate::path_picker::PathPickers,
     pub windows: BiMap<WindowId, EngineWindowId>,
     pub tabs: BiMap<TabId, EngineTabId>,
+    pub(crate) tree_tab_order: HashMap<(EngineWindowId, EngineProfileId), Vec<EngineTabId>>,
     pub tab_bindings: HashMap<TabId, TabBinding>,
     pub(crate) tab_runtime: HashMap<TabId, TabRuntime>,
     pub(crate) link_peek_count: usize,

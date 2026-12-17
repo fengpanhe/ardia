@@ -23,6 +23,7 @@ impl crate::coordinator::AppCoordinator {
         }
         let window = listed.window_id.clone();
         let tab = listed.id.clone();
+        let link = matches!(command, MenuCommand::Open { .. });
         let (url, mode) = match command {
             MenuCommand::Open { url, place } => (url, place),
             MenuCommand::Search { text, engine, mode } => {
@@ -81,6 +82,25 @@ impl crate::coordinator::AppCoordinator {
                 return;
             }
         };
+        if link
+            && matches!(mode, OpenMode::Background | OpenMode::Foreground)
+            && self.store().read(|s| s.settings.tree_tabs)
+            && !ardia_ui::omnibox::is_bookmarklet(&url)
+        {
+            let _ = self.dispatch_action(Action::NewTab {
+                window,
+                tab: ardia_state::NewTab {
+                    url: Some(url),
+                    profile: Some(listed.profile_id.clone()),
+                    opener: Some(tab),
+                    background: mode == OpenMode::Background,
+                    tree_intent: ardia_state::TreeIntent::FromPage,
+                    ..Default::default()
+                },
+            });
+            self.mark_dirty();
+            return;
+        }
         if mode == OpenMode::Split
             && !self
                 .store()

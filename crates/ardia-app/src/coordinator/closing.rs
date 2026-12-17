@@ -89,6 +89,7 @@ impl AppCoordinator {
         }
         let closes = match action {
             Action::CloseTabs { .. }
+            | Action::CloseTabBranch { .. }
             | Action::UnloadTopApp { .. }
             | Action::CloseSyncedTabs { .. }
             | Action::CloseTabsClosedElsewhere { .. }

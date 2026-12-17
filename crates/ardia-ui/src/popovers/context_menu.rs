@@ -400,6 +400,91 @@ pub fn tile_folder_actions(c: &Chrome, folder: &str) -> Vec<MenuEntry> {
     ]
 }
 
+fn tree_tab_menu(
+    state: &ardia_state::BrowserState,
+    window: &ardia_state::windows::BrowserWindow,
+    tab: &ardia_state::TabId,
+) -> Vec<MenuEntry> {
+    use ardia_state::tab_tree::TreeLevel;
+    use ardia_state::{Action, NewTab, TreeIntent};
+
+    let Some(tree) = state.tab_tree(tab) else {
+        return Vec::new();
+    };
+    let row = tree.row(tab).unwrap();
+    let action = |id, label, action| MenuItem::new(id, label).msg(Msg::Store(action)).entry();
+    let mut items = vec![action(
+        "newChildTab",
+        "New Child Tab",
+        Action::NewTab {
+            window: window.id.clone(),
+            tab: NewTab {
+                profile: Some(state.tabs[tab].profile_id.clone()),
+                tree_intent: TreeIntent::ChildOf(tab.clone()),
+                ..NewTab::default()
+            },
+        },
+    )];
+    if row.parent.is_some() {
+        items.push(action(
+            "detachTab",
+            "Detach to Root",
+            Action::ChangeTreeLevel {
+                tab: tab.clone(),
+                level: TreeLevel::Detach,
+            },
+        ));
+        items.push(action(
+            "promoteTab",
+            "Promote",
+            Action::ChangeTreeLevel {
+                tab: tab.clone(),
+                level: TreeLevel::Promote,
+            },
+        ));
+    }
+    if tree.rows.iter().any(|other| {
+        other.segment == row.segment && other.parent == row.parent && other.position < row.position
+    }) {
+        items.push(action(
+            "indentTab",
+            "Indent",
+            Action::ChangeTreeLevel {
+                tab: tab.clone(),
+                level: TreeLevel::Indent,
+            },
+        ));
+    }
+    if row.descendants > 0 {
+        items.push(action(
+            "toggleTabBranch",
+            if state.tabs[tab].tree.collapsed {
+                "Expand Branch"
+            } else {
+                "Collapse Branch"
+            },
+            Action::ToggleTabBranch { tab: tab.clone() },
+        ));
+        items.push(action(
+            "closeTabBranch",
+            "Close Branch",
+            Action::CloseTabBranch {
+                tab: tab.clone(),
+                descendants_only: false,
+            },
+        ));
+        items.push(action(
+            "closeTabDescendants",
+            "Close Descendants",
+            Action::CloseTabBranch {
+                tab: tab.clone(),
+                descendants_only: true,
+            },
+        ));
+    }
+    vec![MenuEntry::submenu("treeTabs", "Tree Tabs", None, items)]
+}
+
 pub fn menu_entries(c: &Chrome, target: &MenuTarget) -> Option<Vec<MenuEntry>> {
     let (state, window) = (c.state, c.window);
     Some(match target {
@@ -420,7 +505,14 @@ pub fn menu_entries(c: &Chrome, target: &MenuTarget) -> Option<Vec<MenuEntry>> {
                 .tab(tab.as_str())
                 .map(|t| tab_extras(c, t))
                 .unwrap_or_default();
-            menu_items::tab_or_selection_full(state, window, tab, &targets, &extras)
+            let mut entries =
+                menu_items::tab_or_selection_full(state, window, tab, &targets, &extras);
+            if state.settings.tree_tabs
+                && !(window.chrome.selection.len() > 1 && window.chrome.selection.contains(tab))
+            {
+                entries.extend(tree_tab_menu(state, window, tab));
+            }
+            entries
         }
         MenuTarget::Group(group) => {
             let shared = shared_folder_menu(c, state, group);
