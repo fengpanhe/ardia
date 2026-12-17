@@ -1043,10 +1043,10 @@ pub fn row_in_motion(c: &Chrome, key: &TabId) -> bool {
 }
 
 pub fn tab_row(c: &Chrome, tab: &Arc<Tab>, depth: usize) -> AnyElement {
-    tree_tab_row(c, tab, depth, None)
+    tree_tab_row(c, tab, depth as f32 * sidebar::GROUP_INDENT, 0)
 }
 
-fn branch_button(c: &Chrome, tab: &Tab, indent: f32, descendants: usize) -> AnyElement {
+fn branch_icon(c: &Chrome, tab: &Tab, descendants: usize, favicon: AnyElement) -> AnyElement {
     let collapsed = tab.tree.collapsed;
     let action = crate::i18n::t(if collapsed {
         "Expand Branch"
@@ -1054,57 +1054,54 @@ fn branch_button(c: &Chrome, tab: &Tab, indent: f32, descendants: usize) -> AnyE
         "Collapse Branch"
     });
     let label = format!("{action} ({descendants})");
-    let chevron = if collapsed {
-        Icon::ChevronRight
-    } else {
-        Icon::ChevronDown
-    };
     let emit = c.emit.clone();
     let id = tab.id.clone();
-    div()
-        .id(row_id("tab-branch", tab.id.as_str()))
-        .a11y_button(label.clone())
-        .tooltip(tooltip(label.into(), c.p))
-        .absolute()
-        .left(px(sidebar::ROW_CONTENT_LEFT + indent - 2.0))
-        .top_0()
-        .bottom_0()
-        .w(px(16.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_color(c.p.text_secondary)
-        .child(icon(chevron, 12.0, c.p.text_secondary))
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(move |_, window, cx| {
-            cx.stop_propagation();
-            emit.send(
-                Msg::Store(ardia_state::Action::ToggleTabBranch { tab: id.clone() }),
-                window,
-                cx,
-            );
-        })
-        .into_any_element()
+    TabControl::icon(
+        row_id("tab-branch", tab.id.as_str()),
+        label.clone(),
+        row_look::icon_size(c),
+    )
+    .aria_expanded(!collapsed)
+    .cursor_pointer()
+    .tooltip(tooltip(label.into(), c.p))
+    .child(favicon)
+    .when(collapsed, |button| {
+        button.child(
+            div()
+                .absolute()
+                .top_0()
+                .right_0()
+                .size(px(9.0))
+                .rounded_full()
+                .bg(c.p.panel)
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon(Icon::ChevronRight, 6.0, c.p.text)),
+        )
+    })
+    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+    .on_click(move |_, window, cx| {
+        cx.stop_propagation();
+        emit.send(
+            Msg::Store(ardia_state::Action::ToggleTabBranch { tab: id.clone() }),
+            window,
+            cx,
+        );
+    })
+    .into_any_element()
 }
 
 pub(super) fn tree_tab_row(
     c: &Chrome,
     tab: &Arc<Tab>,
-    depth: usize,
-    tree_descendants: Option<usize>,
+    indent: f32,
+    descendants: usize,
 ) -> AnyElement {
     note_row_built();
     let active = c.is_active(&tab.id);
     let selected = !active && c.is_selected(&tab.id);
     let renaming = c.renaming_tab(&tab.id);
-    let depth_indent = depth as f32 * sidebar::GROUP_INDENT;
-    let indent = depth_indent
-        + if tree_descendants.is_some() {
-            16.0
-        } else {
-            0.0
-        };
-    let descendants = tree_descendants.unwrap_or_default();
     let title = SharedString::from(shown_title(c, tab));
     let favicon = c.favicon(tab);
     let container = row_look::container_mark(c.state, tab);
@@ -1180,9 +1177,6 @@ pub(super) fn tree_tab_row(
                 }),
             )
         })
-        .when(descendants > 0, |row| {
-            row.child(branch_button(c, tab, depth_indent, descendants))
-        })
         .on_mouse_down(MouseButton::Left, pick(c, tab, defer_pick))
         .on_mouse_up(MouseButton::Left, |_, _, _| {
             crate::press_telemetry::note_press_released()
@@ -1202,9 +1196,15 @@ pub(super) fn tree_tab_row(
         row.child(group_drop_ring(c, shown))
             .when(moving, |d| d.child(frame_pump()))
     });
+    let tab_icon = icon_slot(c, tab, active, &favicon, marks, lift);
+    let tab_icon = if descendants > 0 {
+        branch_icon(c, tab, descendants, tab_icon)
+    } else {
+        tab_icon
+    };
     let row = hover_card::attach(row, c, tab).map(|this| match split_half {
         None => this
-            .child(icon_slot(c, tab, active, &favicon, marks, lift))
+            .child(tab_icon)
             .children(pip_button(c, tab))
             .children(speaker(c, tab))
             .child(title_element_with(c, tab, active, title.clone(), marks))
@@ -1228,7 +1228,7 @@ pub(super) fn tree_tab_row(
                     .items_center()
                     .gap(px(TITLE_GAP))
                     .opacity(1.0 - look.shown)
-                    .child(icon_slot(c, tab, active, &favicon, marks, lift))
+                    .child(tab_icon)
                     .children(pip_button(c, tab))
                     .children(speaker(c, tab))
                     .child(title_element_with(c, tab, active, title, marks))

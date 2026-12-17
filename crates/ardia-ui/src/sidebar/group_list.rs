@@ -56,6 +56,7 @@ pub const TITLE_BOX_GAP: f32 = sidebar::ROW_TITLE_GAP;
 pub const CHEVRON_BOX: f32 = 10.0;
 pub const SHARED_MARK_GAP: f32 = ardia_theme::tokens::space::XS;
 const MEMBER_SIDES: (f32, f32) = (sidebar::GROUP_INDENT, sidebar::GROUP_INSET);
+const MAX_TREE_INDENT: usize = 96;
 const NO_GROUP_ICON: &str = "symbol:square.stack.fill";
 
 pub(crate) fn group_frame(id: gpui::ElementId, padding: f32) -> gpui::Stateful<gpui::Div> {
@@ -947,11 +948,11 @@ fn entry_at(
             let tab = Arc::clone(tab);
             let wraps = chrome_slots::revision(SlotId::SidebarTabRow);
             let branch = c.sections.tree.as_ref().and_then(|tree| tree.row(&tab.id));
-            let depth = branch.map_or(0, |row| row.depth.min(6));
-            let descendants = branch.map(|row| row.descendants);
-            let structure = descendants.map_or(0, |count| {
-                (depth as u64).rotate_left(8) ^ (count as u64 + 1)
+            let indent = branch.map_or(0, |row| {
+                (row.depth * usize::from(c.state.settings.tree_tab_indent)).min(MAX_TREE_INDENT)
             });
+            let descendants = branch.map_or(0, |row| row.descendants);
+            let structure = (indent as u64).rotate_left(8) ^ descendants as u64;
             crate::window::parts::sidebar_part(
                 c,
                 row_key("row", tab.id.as_str()),
@@ -964,7 +965,14 @@ fn entry_at(
                         SlotId::SidebarTabRow,
                         c.window.id.as_str(),
                         Some(tab.id.as_str()),
-                        || crate::sidebar::tab_row::tree_tab_row(c, &tab, depth, descendants),
+                        || {
+                            crate::sidebar::tab_row::tree_tab_row(
+                                c,
+                                &tab,
+                                indent as f32,
+                                descendants,
+                            )
+                        },
                     )
                 },
             )

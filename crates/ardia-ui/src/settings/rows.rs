@@ -161,6 +161,7 @@ pub enum Custom {
     SleepingTabs,
     NewTabOpens,
     NewTabPosition,
+    TreeTabIndent,
     LinksInLittleArdia,
     PeekOtherSites,
     CleanUp,
@@ -231,6 +232,7 @@ pub enum When {
     CalendarSource,
     Calendar,
     TabHoverMenu,
+    TreeTabs,
     AppIcons,
     WindowButtons,
     SyncOn,
@@ -347,6 +349,7 @@ impl Row {
             | When::KeptSites
             | When::MemorySaver
             | When::TabHoverMenu
+            | When::TreeTabs
             | When::SyncOn
             | When::ExtensionSearch => true,
         }
@@ -417,6 +420,7 @@ impl Row {
             When::SeparateDownloads => settings.separate_download_folders,
             When::Calendar => system.calendar,
             When::TabHoverMenu => settings.show_tab_hover_menu,
+            When::TreeTabs => settings.tree_tabs,
             When::SyncOn => system.sync_on,
             When::AutomaticEngine => settings.engine_mode == EngineMode::Automatic,
             When::WebKitInUse => settings.engine_mode != EngineMode::Chromium,
@@ -961,6 +965,10 @@ pub const ROWS: &[Row] = &[
     row("tabs.treeTabs", Tabs, "New tabs", "Tree Tabs", Toggle("treeTabs"))
         .says("Nest tabs opened from links. Hold Alt when starting a drag to use the original drop behavior.")
         .keys("tree tabs nested tabs parent child branches"),
+    row("tabs.treeTabIndent", Tabs, "New tabs", "Tree tab indentation", Control::Custom(C::TreeTabIndent))
+        .says("Horizontal offset per level in the sidebar.")
+        .keys("tree tabs indent indentation horizontal offset pixels level depth")
+        .when(When::TreeTabs, "Turn on Tree Tabs to use this"),
     row("tabs.shareTabsAcrossWindows", Tabs, "New tabs", "Share tabs across windows", Toggle("shareTabsAcrossWindows"))
         .says("Every window shows the same tabs, like Arc.")
         .keys("arc multiple windows same tabs sync windows shared sidebar unpinned"),

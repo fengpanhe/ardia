@@ -108,6 +108,7 @@ impl UnloadProfilesAfter {
 pub const INTERFACE_SCALE_MIN: f64 = 0.8;
 pub const INTERFACE_SCALE_MAX: f64 = 1.5;
 pub const TAB_CORNERS_MAX: f64 = 20.0;
+pub const TREE_TAB_INDENT_MAX: u8 = 24;
 pub const DEFAULT_PAGE_ZOOM_STOPS: [(u16, f64); 11] = [
     (50, 0.5),
     (67, 2.0 / 3.0),
@@ -246,6 +247,14 @@ fn page_frame(v: &f64) -> bool {
 
 fn tab_corners(v: &Option<f64>) -> bool {
     v.is_none_or(|v| v.fract() == 0.0 && (0.0..=TAB_CORNERS_MAX).contains(&v))
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "settings validators share the fn(&T) -> bool shape of the settings table"
+)]
+fn tree_tab_indent(v: &u8) -> bool {
+    *v <= TREE_TAB_INDENT_MAX
 }
 
 fn clean_up(v: &Option<f64>) -> bool {
@@ -406,6 +415,7 @@ settings! {
     share_tabs_across_windows: "shareTabsAcrossWindows" => bool = false, any, false;
     extend_website_color: "extendWebsiteColor" => bool = true, any, true;
     tree_tabs: "treeTabs" => bool = false, any, false;
+    tree_tab_indent: "treeTabIndent" => u8 = 16, tree_tab_indent, false;
     cmd_click_creates_tab_group: "cmdClickCreatesTabGroup" => bool = false, any, true;
     opt_shift_click_opens_in_group: "optShiftClickOpensInGroup" => bool = true, any, true;
     peek_modifier: "peekModifier" => PeekModifier = PeekModifier::Shift, any, true;
@@ -885,7 +895,7 @@ mod tests {
         keys.dedup();
         assert_eq!(keys.len(), SETTINGS.len());
         assert_eq!(Settings::from_value(Some(&Value::Object(fields))), defaults);
-        assert_eq!(SETTINGS.len(), 156);
+        assert_eq!(SETTINGS.len(), 157);
         assert_eq!(SETTINGS.iter().filter(|s| !s.config_file).count(), 19);
     }
 
