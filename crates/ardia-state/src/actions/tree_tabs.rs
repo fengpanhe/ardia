@@ -172,14 +172,14 @@ impl Tx<'_> {
                     return Err(ActionError::Invalid("the folder is outside the tree"));
                 }
                 let group = &self.s.groups[&target];
-                let anchor = if before {
-                    group.tab_ids.first()
+                let members: HashSet<_> = group.tab_ids.iter().collect();
+                let is_member = |id: &TabId| members.contains(id);
+                let position = if before {
+                    original.iter().position(is_member)
                 } else {
-                    group.tab_ids.last()
-                };
-                let position = anchor
-                    .and_then(|id| original.iter().position(|t| t == id))
-                    .ok_or(ActionError::Invalid("the folder has no tabs"))?;
+                    original.iter().rposition(is_member)
+                }
+                .ok_or(ActionError::Invalid("the folder has no tabs"))?;
                 let folder = if inside_folder {
                     Some(target)
                 } else {
