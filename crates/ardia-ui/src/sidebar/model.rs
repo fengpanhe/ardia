@@ -81,6 +81,7 @@ pub struct Sections {
     pub(super) strip: std::sync::OnceLock<Arc<super::tab_strip::StripRows>>,
     pub profile: Option<ardia_state::ProfileId>,
     pub(super) tree: Option<Rc<ardia_state::tab_tree::TreeIndex>>,
+    pub(super) tree_lines: Rc<HashMap<TabId, super::tree_lines::TreeLines>>,
     visible_unpinned: Option<Vec<usize>>,
 }
 
@@ -266,6 +267,7 @@ struct SectionsMemo {
     splits: Arc<ardia_state::state::SplitMap>,
     hides_empty_cards: bool,
     tree_tabs: bool,
+    tree_indent: u8,
     sections: Rc<Sections>,
 }
 
@@ -316,6 +318,7 @@ pub fn shared_sections_for(
                 && Arc::ptr_eq(&previous.groups, &state.groups)
                 && Arc::ptr_eq(&previous.splits, &state.splits)
                 && previous.tree_tabs == state.settings.tree_tabs
+                && previous.tree_indent == state.settings.tree_tab_indent
                 && previous.hides_empty_cards == state.new_tab_opens_bar()
                 && previous.refresh_tabs(state)
             {
@@ -341,6 +344,7 @@ pub fn shared_sections_for(
             splits: Arc::clone(&state.splits),
             hides_empty_cards: state.new_tab_opens_bar(),
             tree_tabs: state.settings.tree_tabs,
+            tree_indent: state.settings.tree_tab_indent,
             sections: Rc::clone(&sections),
         });
         sections
@@ -479,6 +483,9 @@ fn build_sections(
     Sections {
         pinned: build(state, &pinned),
         unpinned,
+        tree_lines: Rc::new(tree.as_ref().map_or_else(HashMap::new, |tree| {
+            super::tree_lines::project(tree, state.settings.tree_tab_indent)
+        })),
         tree,
         visible_unpinned,
         tiles,

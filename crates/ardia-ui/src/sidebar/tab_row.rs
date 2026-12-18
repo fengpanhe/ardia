@@ -1043,7 +1043,7 @@ pub fn row_in_motion(c: &Chrome, key: &TabId) -> bool {
 }
 
 pub fn tab_row(c: &Chrome, tab: &Arc<Tab>, depth: usize) -> AnyElement {
-    tree_tab_row(c, tab, depth as f32 * sidebar::GROUP_INDENT, 0)
+    tree_tab_row(c, tab, depth as f32 * sidebar::GROUP_INDENT, 0, None)
 }
 
 fn branch_icon(c: &Chrome, tab: &Tab, descendants: usize, favicon: AnyElement) -> AnyElement {
@@ -1097,6 +1097,7 @@ pub(super) fn tree_tab_row(
     tab: &Arc<Tab>,
     indent: f32,
     descendants: usize,
+    lines: Option<super::tree_lines::TreeLines>,
 ) -> AnyElement {
     note_row_built();
     let active = c.is_active(&tab.id);
@@ -1204,6 +1205,7 @@ pub(super) fn tree_tab_row(
     };
     let row = hover_card::attach(row, c, tab).map(|this| match split_half {
         None => this
+            .children(lines.map(|lines| lines.render(c, indent)))
             .child(tab_icon)
             .children(pip_button(c, tab))
             .children(speaker(c, tab))
@@ -1219,6 +1221,7 @@ pub(super) fn tree_tab_row(
             })
             .child(close_slot(c, tab, active, renaming, hovered)),
         Some(look) => this
+            .children(lines.map(|lines| lines.render(c, indent)))
             .child(
                 div()
                     .flex_1()

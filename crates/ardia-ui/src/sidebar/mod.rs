@@ -51,6 +51,7 @@ pub mod tab_switcher;
 pub mod tidy_tabs;
 pub mod tile_letters;
 pub mod tile_transition;
+mod tree_lines;
 pub mod update_button;
 
 use std::cell::RefCell;
