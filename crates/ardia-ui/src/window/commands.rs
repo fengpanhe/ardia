@@ -1686,11 +1686,14 @@ impl BrowserWindowView {
             return;
         }
         let before: Vec<ardia_state::GroupId> = self.state.groups.keys().cloned().collect();
+        let pinned = tabs
+            .iter()
+            .any(|id| self.state.in_pinned_container(id.as_str()));
         self.dispatch(
             Action::GroupTabs {
                 tabs,
                 name: String::new(),
-                pinned: true,
+                pinned,
             },
             window,
             cx,

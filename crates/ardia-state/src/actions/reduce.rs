@@ -80,14 +80,16 @@ impl BrowserState {
             (
                 next.windows[&tab.window_id].clone(),
                 tab.tree.parent_id.clone(),
+                next.group_of(id.as_str()).map(|group| group.id.clone()),
             )
         });
         let (next, out) = next.settled_with(self, now, ids, Some(out), &moved, restore);
-        if let Some((id, (window, parent))) = tree_move.zip(expected)
+        if let Some((id, (window, parent, folder))) = tree_move.zip(expected)
             && (next
                 .tabs
                 .get(&id)
                 .is_none_or(|tab| tab.tree.parent_id != parent)
+                || next.group_of(id.as_str()).map(|group| &group.id) != folder.as_ref()
                 || next
                     .windows
                     .get(&window.id)

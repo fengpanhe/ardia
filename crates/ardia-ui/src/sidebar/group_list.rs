@@ -568,6 +568,7 @@ fn header(c: &Chrome, group: &Arc<TabGroup>, state: HeaderState) -> AnyElement {
         })
         .on_drag_move({
             let key = c.window.id.as_str().to_owned();
+            let pinned = group.pinned;
             let group = group.id.clone();
             let groups_now = std::sync::Arc::clone(&c.state.groups);
             let current =
@@ -595,7 +596,7 @@ fn header(c: &Chrome, group: &Arc<TabGroup>, state: HeaderState) -> AnyElement {
                 };
                 let height = f32::from(bounds.size.height);
                 let top = f32::from(bounds.origin.y);
-                let over = (collapsed || dragged_group.is_some())
+                let over = (collapsed || dragged_group.is_some() || !pinned)
                     && nests
                     && crate::sidebar::drag::dragged_folder(&key).is_none()
                     && !crate::sidebar::drag::over_top_apps(&key)
@@ -622,6 +623,7 @@ fn header(c: &Chrome, group: &Arc<TabGroup>, state: HeaderState) -> AnyElement {
             let key = c.window.id.as_str().to_owned();
             move |drag: &TabDrag, window, cx| {
                 if !drops.current
+                    || crate::sidebar::drag::is_tree_drag(drag.dragged())
                     || crate::sidebar::drag::snapshot_into(&key).as_ref() != Some(&group)
                 {
                     drops.drop(drag, window, cx);

@@ -783,6 +783,11 @@ impl<'a> Tx<'a> {
             Action::UntidyTabs { tidied } => self.untidy_tabs(&tidied),
             Action::CreateGroup { tabs, name } => self.create_group(&tabs, &name).map(|_| ()),
             Action::GroupTabs { tabs, name, pinned } => {
+                let tabs = if pinned {
+                    tabs
+                } else {
+                    self.with_tab_branches(&tabs)
+                };
                 self.create_group_as(&tabs, &name, pinned).map(|_| ())
             }
             Action::UpdateGroup { group, patch } => self.update_group(group, patch),

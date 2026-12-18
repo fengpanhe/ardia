@@ -414,6 +414,12 @@ pub struct ClosedGroup {
         skip_serializing_if = "Vec::is_empty",
         deserialize_with = "json::lenient"
     )]
+    pub tree_tab_ids: Vec<TabId>,
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "json::lenient"
+    )]
     pub nested: Vec<NestedGroupSnapshot>,
     #[serde(default, deserialize_with = "json::lenient")]
     pub window_id: WindowId,

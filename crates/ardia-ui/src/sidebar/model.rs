@@ -82,21 +82,19 @@ pub struct Sections {
     pub profile: Option<ardia_state::ProfileId>,
     pub(super) tree: Option<Rc<ardia_state::tab_tree::TreeIndex>>,
     pub(super) tree_lines: Rc<HashMap<TabId, super::tree_lines::TreeLines>>,
-    visible_unpinned: Option<Vec<usize>>,
+    visible_unpinned: Option<Vec<Entry>>,
 }
 
 impl Sections {
     pub(super) fn visible_unpinned_len(&self) -> usize {
         self.visible_unpinned
             .as_ref()
-            .map_or(self.unpinned.len(), Vec::len)
+            .unwrap_or(&self.unpinned)
+            .len()
     }
 
     pub(super) fn visible_unpinned(&self, index: usize) -> &Entry {
-        &self.unpinned[self
-            .visible_unpinned
-            .as_ref()
-            .map_or(index, |rows| rows[index])]
+        &self.visible_unpinned.as_ref().unwrap_or(&self.unpinned)[index]
     }
 
     pub fn ordered_tabs(&self) -> Vec<TabId> {
@@ -399,6 +397,9 @@ impl SectionsMemo {
             }
             refresh_entries(state, &mut sections.pinned);
             refresh_entries(state, &mut sections.unpinned);
+            if let Some(entries) = &mut sections.visible_unpinned {
+                refresh_entries(state, entries);
+            }
         }
         self.tabs = Arc::clone(&state.tabs);
         true
@@ -429,6 +430,27 @@ fn refresh_entries(state: &BrowserState, entries: &mut [Entry]) {
 
 pub(super) fn has_sidebar_row(state: &BrowserState, tab: &Tab) -> bool {
     !tab.live.peek && !state.hidden_empty_card(tab) && (tab.live_item.is_none() || tab.is_pinned())
+}
+
+fn visible_tree_entries(entries: &[Entry], tree: &ardia_state::tab_tree::TreeIndex) -> Vec<Entry> {
+    entries
+        .iter()
+        .filter_map(|entry| match entry {
+            Entry::Tab { tab, .. } if tree.row(&tab.id).is_some_and(|row| !row.visible) => None,
+            Entry::Group {
+                group,
+                depth,
+                count,
+                children,
+            } => Some(Entry::Group {
+                group: Arc::clone(group),
+                depth: *depth,
+                count: *count,
+                children: visible_tree_entries(children, tree),
+            }),
+            _ => Some(entry.clone()),
+        })
+        .collect()
 }
 
 fn build_sections(
@@ -470,16 +492,10 @@ fn build_sections(
         }
     }
     let unpinned = build(state, &unpinned);
-    let visible_unpinned = tree.as_ref().map(|tree| {
-        unpinned
-            .iter()
-            .enumerate()
-            .filter_map(|(i, entry)| match entry {
-                Entry::Tab { tab, .. } if tree.row(&tab.id).is_some_and(|row| !row.visible) => None,
-                _ => Some(i),
-            })
-            .collect()
-    });
+    let visible_unpinned = tree
+        .as_ref()
+        .filter(|tree| tree.rows.iter().any(|row| !row.visible))
+        .map(|tree| visible_tree_entries(&unpinned, tree));
     Sections {
         pinned: build(state, &pinned),
         unpinned,

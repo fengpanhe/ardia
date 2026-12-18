@@ -848,7 +848,14 @@ pub fn into_group_band(top: f32, height: f32, y: f32, held: f32) -> bool {
 }
 
 pub fn snapshot_into(window: &str) -> Option<ardia_state::GroupId> {
-    with_drag(window, |s| s.aim.into.clone())
+    with_drag(window, |s| {
+        if s.carries_tree()
+            && let Some(DropSpot::Group(key)) = &s.aim.spot
+        {
+            return folded_group_id(key).map(GroupId::new);
+        }
+        s.aim.into.clone()
+    })
 }
 
 pub fn over_top_apps(window: &str) -> bool {
@@ -1523,7 +1530,9 @@ pub fn retarget(window: &str, win: &mut Window, cx: &mut App) -> bool {
         } else if s.carries_tree() {
             s.aim.rest = None;
             let (spot, gap) = tree_aim(s, point(x, y), m);
-            if let Some(DropSpot::Group(target)) = &spot {
+            if let Some(DropSpot::Group(target)) = &spot
+                && folded_group_id(target).is_none()
+            {
                 armed = Some((target.clone(), SplitHalf::Left));
             }
             s.aim.spot = spot;
@@ -1757,7 +1766,7 @@ fn tree_aim(
     };
     let available = |id: &TabId| {
         tree.row(id)
-            .is_some_and(|row| row.segment == source.segment && row.visible)
+            .is_some_and(|row| source.can_drop_on(row) && row.visible)
             && !state.moving.contains(id)
     };
     if let Some(gap) = state.aim.gap.as_ref()
@@ -1775,6 +1784,20 @@ fn tree_aim(
             && pointer.y >= start - (metrics.pitch - metrics.height) / 2.0
             && pointer.y < start + (metrics.height + metrics.pitch) / 2.0
     });
+    if let Some(frame) = frame
+        && let Some(folder) = folded_group_id(&frame.tab).map(GroupId::new)
+        && tree.has_folder(&folder)
+    {
+        let offset = pointer.y - top(frame);
+        let spot = if offset < metrics.height * 0.25 {
+            DropSpot::BeforeRow(frame.tab.clone())
+        } else if offset < metrics.height * 0.75 {
+            return (Some(DropSpot::Group(frame.tab.clone())), None);
+        } else {
+            DropSpot::AfterRow(frame.tab.clone())
+        };
+        return (Some(spot.clone()), Some(spot));
+    }
     if let Some(frame) = frame.filter(|f| available(&f.tab)) {
         let offset = pointer.y - top(frame);
         if offset < metrics.height * 0.25 {
@@ -1796,7 +1819,12 @@ fn tree_aim(
         );
     }
     if frame.is_none()
-        && let Some(tail) = frames.iter().rfind(|f| available(&f.tab))
+        && let Some(tail) = frames.iter().rfind(|f| {
+            available(&f.tab)
+                && tree
+                    .row(&f.tab)
+                    .is_some_and(|row| row.segment == source.segment)
+        })
     {
         let bottom = top(tail) + metrics.height;
         let next = frames.iter().find(|f| top(f) >= bottom);
@@ -2914,9 +2942,18 @@ impl DropContext {
                 return Vec::new();
             }
             let drop = match &state.aim.spot {
-                Some(DropSpot::BeforeRow(id)) => TreeDrop::Before(id.clone()),
-                Some(DropSpot::AfterRow(id)) => TreeDrop::After(id.clone()),
-                Some(DropSpot::Group(id)) => TreeDrop::Inside(id.clone()),
+                Some(DropSpot::BeforeRow(id)) => folded_group_id(id).map_or_else(
+                    || TreeDrop::Before(id.clone()),
+                    |id| TreeDrop::BeforeFolder(GroupId::new(id)),
+                ),
+                Some(DropSpot::AfterRow(id)) => folded_group_id(id).map_or_else(
+                    || TreeDrop::After(id.clone()),
+                    |id| TreeDrop::AfterFolder(GroupId::new(id)),
+                ),
+                Some(DropSpot::Group(id)) => folded_group_id(id).map_or_else(
+                    || TreeDrop::Inside(id.clone()),
+                    |id| TreeDrop::InsideFolder(GroupId::new(id)),
+                ),
                 Some(DropSpot::RowsEnd) => TreeDrop::SegmentEnd,
                 _ => return Vec::new(),
             };

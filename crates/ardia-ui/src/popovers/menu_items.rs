@@ -740,19 +740,27 @@ fn grouping_items(
     }
     let mut out = Vec::new();
     if !f.member_pin {
-        out.push(match &f.group {
-            Some(_) => MenuItem::new("ungroupTab", "Remove from Group")
-                .icon(Icon::Folder)
-                .msg(store(Action::RemoveFromGroups {
-                    tabs: vec![tab.id.clone()],
-                }))
-                .entry(),
-            None => MenuItem::new("newGroup", "New Group")
-                .icon(Icon::Folder)
-                .shortcut(hint_when(f.active, state, "newGroupWithTabs"))
-                .msg(Msg::NewGroupWithTabs(vec![tab.id.clone()]))
-                .entry(),
-        });
+        if f.group.is_some() {
+            out.push(
+                MenuItem::new("ungroupTab", "Remove from Group")
+                    .icon(Icon::Folder)
+                    .msg(store(Action::RemoveFromGroups {
+                        tabs: state
+                            .tree_branch_tabs(&tab.id, false)
+                            .unwrap_or_else(|| vec![tab.id.clone()]),
+                    }))
+                    .entry(),
+            );
+        }
+        if f.group.is_none() || !state.in_pinned_container(tab.id.as_str()) {
+            out.push(
+                MenuItem::new("newGroup", "New Group")
+                    .icon(Icon::Folder)
+                    .shortcut(hint_when(f.active, state, "newGroupWithTabs"))
+                    .msg(Msg::NewGroupWithTabs(vec![tab.id.clone()]))
+                    .entry(),
+            );
+        }
     }
     let groups = group_items(
         state,

@@ -525,6 +525,9 @@ impl BrowserState {
         self.new_tab_opens_bar()
             && !(self.settings.tree_tabs && tab.tree.parent_id.is_some())
             && self.is_empty_card_tab(tab)
+            && self
+                .group_of(tab.id.as_str())
+                .is_none_or(|group| group.pinned)
     }
 
     pub fn view_tabs(&self, window: &str, profile: Option<&ProfileId>) -> Vec<&Arc<Tab>> {

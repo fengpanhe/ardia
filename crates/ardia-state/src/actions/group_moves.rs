@@ -73,6 +73,18 @@ impl Tx<'_> {
             return Err(ActionError::Invalid("incognito groups can't be pinned"));
         }
         let moving: HashSet<TabId> = g.tab_ids.iter().cloned().collect();
+        let before = before.and_then(|anchor| {
+            if pinned || !self.s.settings.tree_tabs {
+                return Some(anchor);
+            }
+            let tree = crate::tab_tree::TreeIndex::new(self.s, &g.window_id, &g.profile_id);
+            let Some(row) = tree.row(anchor).filter(|row| row.depth > 0) else {
+                return Some(anchor);
+            };
+            window.tab_ids[tree.root_insertion(row.position)..]
+                .iter()
+                .find(|id| !moving.contains(*id))
+        });
         self.sidebar_moves.extend(g.tab_ids.iter().cloned());
         let staying: HashSet<GroupId> = parent_group
             .as_ref()

@@ -129,15 +129,15 @@ impl Tx<'_> {
             .then(|| crate::tab_tree::TreeIndex::new(self.s, window, &profile));
         let parent = requested_parent
             .and_then(|id| tree.as_ref()?.branch(id))
-            .map(|branch| (branch[0].id.clone(), branch.last().unwrap().position + 1));
+            .map(|branch| (&branch[0], branch.last().unwrap().position + 1));
         if matches!(spec.tree_intent, TreeIntent::ChildOf(_)) && parent.is_none() {
             return Err(ActionError::Invalid(
                 "the parent can no longer hold a child tab",
             ));
         }
-        if let Some((id, index)) = &parent {
-            tab.tree.parent_id = Some(id.clone());
-            spec.index = Some(*index);
+        if let Some((row, index)) = parent {
+            tab.tree.parent_id = Some(row.id.clone());
+            spec.index = Some(index);
         }
         let adjacent = self.batch_tail.take().filter(|(tail, index)| {
             spec.index.is_none()
@@ -199,9 +199,11 @@ impl Tx<'_> {
                 .entry(profile.clone())
                 .or_insert_with(|| id.clone());
         }
-        if parent.is_none()
-            && let Some(opener) = opener
-        {
+        if let Some((row, _)) = parent {
+            if let Some(folder) = &row.folder {
+                self.join_group(folder, &id);
+            }
+        } else if let Some(opener) = opener {
             self.group_with_opener(&id, &opener, spec.background && !spec.opens_split);
         }
         if adjacent.is_some() {
@@ -262,7 +264,7 @@ impl Tx<'_> {
         }
     }
 
-    fn join_group(&mut self, group: &GroupId, id: &TabId) {
+    pub(super) fn join_group(&mut self, group: &GroupId, id: &TabId) {
         let Some(window) = self.s.groups.get(group).map(|g| g.window_id.clone()) else {
             return;
         };

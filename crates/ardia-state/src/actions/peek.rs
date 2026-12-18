@@ -154,7 +154,7 @@ impl Tx<'_> {
             .source_tab_id
             .as_ref()
             .and_then(|source| tree.as_ref()?.branch(source))
-            .map(|branch| (branch[0].id.clone(), branch.last().unwrap().position + 1));
+            .map(|branch| (&branch[0], branch.last().unwrap().position + 1));
         let index = parent.as_ref().map_or_else(
             || {
                 tree.as_ref()
@@ -169,7 +169,7 @@ impl Tx<'_> {
             .and_then(|id| self.shown_top_app(id));
         if let Some(t) = self.tab_mut(&peek.tab_id) {
             t.live.peek = false;
-            t.tree.parent_id = parent.map(|(id, _)| id);
+            t.tree.parent_id = parent.map(|(row, _)| row.id.clone());
             t.link_opener_id = t.opener_id.clone();
             t.unseen = behind;
             t.close_return_to = shown_top_app;
@@ -178,6 +178,9 @@ impl Tx<'_> {
             w.chrome.peek = None;
             let at = index.min(w.tab_ids.len());
             w.tab_ids.insert(at, peek.tab_id.clone());
+        }
+        if let Some(folder) = parent.and_then(|(row, _)| row.folder.as_ref()) {
+            self.join_group(folder, &peek.tab_id);
         }
         self.reorder_window(window);
         if !behind {

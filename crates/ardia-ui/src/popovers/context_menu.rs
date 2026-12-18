@@ -425,7 +425,7 @@ fn tree_tab_menu(
             },
         },
     )];
-    if row.parent.is_some() {
+    if row.parent.is_some() || row.folder.is_some() {
         items.push(action(
             "detachTab",
             "Detach to Root",

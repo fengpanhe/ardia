@@ -1,12 +1,15 @@
 use crate::tabs::Tab;
-use crate::{BrowserState, ProfileId, TabId, WindowId};
-use std::collections::HashMap;
+use crate::{BrowserState, GroupId, ProfileId, TabId, WindowId};
+use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TreeDrop {
     Before(TabId),
     After(TabId),
     Inside(TabId),
+    BeforeFolder(GroupId),
+    AfterFolder(GroupId),
+    InsideFolder(GroupId),
     SegmentEnd,
 }
 
@@ -24,15 +27,23 @@ pub struct TreeRow {
     pub descendants: usize,
     pub visible: bool,
     pub parent: Option<TabId>,
+    pub folder: Option<GroupId>,
     pub segment: usize,
     pub position: usize,
     root: usize,
+}
+
+impl TreeRow {
+    pub fn can_drop_on(&self, target: &Self) -> bool {
+        self.segment == target.segment || self.folder != target.folder
+    }
 }
 
 #[derive(Debug, Default)]
 pub struct TreeIndex {
     pub rows: Vec<TreeRow>,
     indexes: HashMap<TabId, usize>,
+    folders: HashSet<GroupId>,
 }
 
 impl TreeIndex {
@@ -40,7 +51,7 @@ impl TreeIndex {
         let Some(window) = state.windows.get(window).filter(|w| w.kind.shows_sidebar()) else {
             return Self::default();
         };
-        Self::from_positions(
+        let mut tree = Self::from_positions(
             state,
             window
                 .tab_ids
@@ -52,7 +63,14 @@ impl TreeIndex {
                         .then_some((position, tab.as_ref()))
                 }),
             |tab| tab.tree.parent_id.clone(),
-        )
+        );
+        tree.folders = state
+            .groups
+            .values()
+            .filter(|g| !g.pinned && g.window_id == window.id && &g.profile_id == profile)
+            .map(|g| g.id.clone())
+            .collect();
+        tree
     }
 
     pub(crate) fn from_positions<'a>(
@@ -63,12 +81,19 @@ impl TreeIndex {
         let mut tree = Self::default();
         let mut stack: Vec<usize> = Vec::new();
         let mut segment = 0;
+        let mut folder = None;
         for (position, tab) in tabs {
             let id = &tab.id;
             if !eligible(state, tab) {
                 tree.finish_branches(&mut stack, 0);
                 segment += 1;
                 continue;
+            }
+            let current_folder = state.group_of(id.as_str()).map(|group| group.id.clone());
+            if folder != current_folder {
+                tree.finish_branches(&mut stack, 0);
+                segment += 1;
+                folder = current_folder;
             }
             let parent = parent_of(tab)
                 .and_then(|id| tree.indexes.get(&id).copied())
@@ -86,6 +111,7 @@ impl TreeIndex {
                 descendants: 0,
                 visible,
                 parent: parent.map(|i| tree.rows[i].id.clone()),
+                folder: folder.clone(),
                 segment,
                 position,
                 root: stack.first().copied().unwrap_or(index),
@@ -105,6 +131,10 @@ impl TreeIndex {
 
     pub fn row(&self, id: &TabId) -> Option<&TreeRow> {
         self.indexes.get(id).map(|&index| &self.rows[index])
+    }
+
+    pub fn has_folder(&self, id: &GroupId) -> bool {
+        self.folders.contains(id)
     }
 
     pub(crate) fn root(&self, id: &TabId) -> Option<&TreeRow> {
@@ -129,7 +159,9 @@ pub(crate) fn eligible(state: &BrowserState, tab: &Tab) -> bool {
     !tab.live.peek
         && tab.live_item.is_none()
         && !tab.is_pinned()
-        && state.group_of(tab.id.as_str()).is_none()
+        && state
+            .group_of(tab.id.as_str())
+            .is_none_or(|group| !group.pinned)
         && state.split_of(tab.id.as_str()).is_none()
 }
 

@@ -587,6 +587,7 @@ mod tests {
             )],
             tab_ids: None,
             closed_tab_ids: Vec::new(),
+            tree_tab_ids: Vec::new(),
             nested: Vec::new(),
             window_id: WindowId::new("w2"),
             index: 0,
