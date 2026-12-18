@@ -2489,6 +2489,7 @@
  "Indent": "降低一级",
  "Expand Branch": "展开分支",
  "Collapse Branch": "折叠分支",
+ "Collapse All": "折叠全部",
  "Close Branch": "关闭分支",
  "Close Descendants": "关闭所有下级标签页"
 }

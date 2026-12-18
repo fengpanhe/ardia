@@ -864,6 +864,7 @@ fn field_page(c: &Chrome, show_incognito: bool) -> Vec<AnyElement> {
 fn divider_actions_visible(c: &Chrome) -> bool {
     (c.state.settings.show_clear_button && !c.sections.unpinned.is_empty())
         || clear_divider::offers_tidy(c)
+        || clear_divider::offers_collapse_trees(c)
 }
 
 fn empty_divider_align(c: &Chrome, profile: &ProfileId) -> f32 {

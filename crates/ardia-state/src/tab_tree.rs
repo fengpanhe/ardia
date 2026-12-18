@@ -107,6 +107,10 @@ impl TreeIndex {
         self.indexes.get(id).map(|&index| &self.rows[index])
     }
 
+    pub(crate) fn root(&self, id: &TabId) -> Option<&TreeRow> {
+        self.row(id).map(|row| &self.rows[row.root])
+    }
+
     pub fn branch(&self, id: &TabId) -> Option<&[TreeRow]> {
         let index = *self.indexes.get(id)?;
         Some(&self.rows[index..=index + self.rows[index].descendants])

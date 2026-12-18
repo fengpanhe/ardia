@@ -139,6 +139,10 @@ pub enum Action {
     ToggleTabBranch {
         tab: TabId,
     },
+    CollapseOtherTabTrees {
+        window: WindowId,
+        profile: ProfileId,
+    },
     MoveTree {
         tab: TabId,
         window: WindowId,

@@ -39,6 +39,29 @@ impl Tx<'_> {
         Ok(())
     }
 
+    pub(super) fn collapse_other_tab_trees(
+        &mut self,
+        window: &WindowId,
+        profile: &ProfileId,
+    ) -> Result<(), ActionError> {
+        let window = self.require_window(window)?;
+        if !self.s.settings.tree_tabs || &window.profile_id != profile {
+            return Ok(());
+        }
+        let tree = TreeIndex::new(self.s, &window.id, profile);
+        let active_root = window.active_tab().and_then(|tab| tree.root(tab));
+        for row in tree.rows.iter().filter(|row| {
+            row.depth == 0
+                && row.descendants > 0
+                && active_root.is_none_or(|root| root.id != row.id)
+        }) {
+            if !self.s.tabs[&row.id].tree.collapsed {
+                self.tab_mut(&row.id).unwrap().tree.collapsed = true;
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn reveal_tree_tab(&mut self, tab: &TabId) {
         if !self.s.settings.tree_tabs {
             return;

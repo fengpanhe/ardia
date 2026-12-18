@@ -564,6 +564,9 @@ impl<'a> Tx<'a> {
             Action::PromoteLittleArdia { window } => self.promote_little(&window),
             Action::NewTab { window, tab } => self.new_tab(&window, tab).map(|_| ()),
             Action::ToggleTabBranch { tab } => self.toggle_tab_branch(&tab),
+            Action::CollapseOtherTabTrees { window, profile } => {
+                self.collapse_other_tab_trees(&window, &profile)
+            }
             Action::MoveTree {
                 tab,
                 window,

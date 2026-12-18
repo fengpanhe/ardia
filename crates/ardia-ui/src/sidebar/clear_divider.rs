@@ -192,6 +192,37 @@ pub fn offers_tidy(c: &Chrome) -> bool {
     crate::sidebar::tidy_tabs::offers_tidy(c.state, c.window.id.as_str(), &c.window.profile_id)
 }
 
+pub(super) fn offers_collapse_trees(c: &Chrome) -> bool {
+    c.sections
+        .tree
+        .as_ref()
+        .is_some_and(|tree| tree.rows.iter().any(|row| row.descendants > 0))
+}
+
+fn collapse_trees_button(c: &Chrome, profile: &ardia_state::ProfileId) -> AnyElement {
+    let id = "collapse-tab-trees";
+    let label = "Collapse All";
+    let ink = inks(c);
+    let msg = Msg::Store(ardia_state::Action::CollapseOtherTabTrees {
+        window: c.window.id.clone(),
+        profile: profile.clone(),
+    });
+    divider_action(c, id, label, msg, ink)
+        .min_w_0()
+        .flex_shrink(1.)
+        .pr(px(ACTION_GAP))
+        .child(hover_glyph(
+            Icon::ChevronUp,
+            8.,
+            (10., 10.),
+            ink.rest,
+            ink.hover,
+            id,
+        ))
+        .child(div().min_w_0().truncate().child(crate::i18n::t(label)))
+        .into_any_element()
+}
+
 fn broom_glyph(rest: Hsla, hover: Hsla, group: &'static str) -> AnyElement {
     let side = crate::sidebar::tidy_tabs::BROOM_SIZE;
     let layer = |color: Hsla| {
@@ -254,6 +285,7 @@ pub fn clear_divider(c: &Chrome, profile: &ardia_state::ProfileId, clearable: us
     let height = c.look.text_size.clear_divider_height();
     let clear = c.state.settings.show_clear_button && clearable > 0;
     let tidy = offers_tidy(c);
+    let collapse_trees = offers_collapse_trees(c);
     let pinned =
         !c.sections.pinned.is_empty() || crate::sidebar::live_folders::has_folders(c, profile);
     let collapsed = pinned && pinned_collapsed(c, profile);
@@ -285,9 +317,18 @@ pub fn clear_divider(c: &Chrome, profile: &ardia_state::ProfileId, clearable: us
             this.child(
                 div()
                     .flex_none()
-                    .when(!collapsed, |slot| reveal_when(slot, hovered))
+                    .when(!collapsed && !hovered, |slot| {
+                        if collapse_trees {
+                            slot.invisible()
+                        } else {
+                            reveal_when(slot, false)
+                        }
+                    })
                     .child(fold_button(c, collapsed)),
             )
+        })
+        .when(collapse_trees, |this| {
+            this.child(collapse_trees_button(c, profile))
         })
         .child(
             div()
