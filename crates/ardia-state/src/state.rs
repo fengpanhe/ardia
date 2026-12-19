@@ -700,21 +700,6 @@ impl BrowserState {
         tab.is_unloaded() || self.hidden_empty_card(tab)
     }
 
-    fn closing_closes_window(&self, tab: &TabId) -> bool {
-        let Some(listed) = self.tab(tab.as_str()) else {
-            return false;
-        };
-        let Some(w) = self.window(listed.window_id.as_str()) else {
-            return false;
-        };
-        listed.profile_id == w.profile_id
-            && !self.in_pinned_container(tab.as_str())
-            && self
-                .view_tabs(w.id.as_str(), None)
-                .iter()
-                .all(|t| t.id == *tab || self.ignored_on_close(t))
-    }
-
     pub(crate) fn profile_shown_after_closing(
         &self,
         w: &BrowserWindow,
@@ -798,43 +783,48 @@ impl BrowserState {
             .is_some_and(|t| self.lists_closed_in(w, Some(&t.profile_id), Some(&group.window_id)))
     }
 
-    fn pinned_items_remain_without(&self, tab: &TabId) -> bool {
-        let Some(w) = self
-            .tab(tab.as_str())
-            .and_then(|t| self.window(t.window_id.as_str()))
-        else {
-            return false;
-        };
-        self.view_tabs(w.id.as_str(), None)
-            .iter()
-            .any(|t| t.id != *tab && self.in_pinned_container(t.id.as_str()))
-            || self
-                .groups
-                .values()
-                .any(|g| g.pinned && g.window_id == w.id && g.profile_id == w.profile_id)
+    pub fn leaves_empty_window(&self, tab: &TabId) -> bool {
+        self.leaves_empty_window_after_closing(std::slice::from_ref(tab))
     }
 
-    pub fn leaves_empty_window(&self, tab: &TabId) -> bool {
+    pub fn leaves_empty_window_after_closing(&self, closing: &[TabId]) -> bool {
+        let Some(tab) = closing.first() else {
+            return false;
+        };
         let Some(listed) = self.tab(tab.as_str()) else {
             return false;
         };
         let Some(w) = self.window(listed.window_id.as_str()) else {
             return false;
         };
-        if w.kind == WindowKind::LittleArdia {
+        if w.kind == WindowKind::LittleArdia
+            || listed.profile_id != w.profile_id
+            || self.in_pinned_container(tab.as_str())
+        {
+            return false;
+        }
+        let others_to_close: HashSet<_> = closing.iter().skip(1).collect();
+        let view = self.view_tabs(w.id.as_str(), None);
+        let mut remaining = view
+            .iter()
+            .filter(|t| t.id != *tab && !others_to_close.contains(&t.id));
+        if !remaining.clone().all(|t| self.ignored_on_close(t)) {
             return false;
         }
         if self.last_tab_keeps_window {
-            return self.closing_closes_window(tab);
+            return true;
         }
-        let empty_card = self.is_empty_card_tab(listed);
-        if !empty_card && self.pinned_items_remain_without(tab) {
-            return self.closing_closes_window(tab);
-        }
-        if !self.new_tab_opens_bar() || empty_card {
-            return false;
-        }
-        self.closing_closes_window(tab)
+        let empty_card = closing
+            .iter()
+            .filter_map(|id| self.tabs.get(id))
+            .all(|tab| self.is_empty_card_tab(tab));
+        !empty_card
+            && (self.new_tab_opens_bar()
+                || remaining.any(|t| self.in_pinned_container(t.id.as_str()))
+                || self
+                    .groups
+                    .values()
+                    .any(|g| g.pinned && g.window_id == w.id && g.profile_id == w.profile_id))
     }
 
     pub fn tab_layout(&self, window: &str) -> TabLayout {

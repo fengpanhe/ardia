@@ -232,12 +232,13 @@ impl AppCoordinator {
                     return ran;
                 }
                 let tab = need_tab()?;
-                let leaves_empty = crate::close_warnings::leaves_empty_window(&state, &tab);
+                let tabs = state.tab_close_targets(vec![tab]);
+                let leaves_empty = state.leaves_empty_window_after_closing(&tabs);
                 if leaves_empty {
                     ardia_telemetry::counts::count("close_tab_menu_kept_window");
                 }
                 act(Action::CloseTabs {
-                    tabs: vec![tab],
+                    tabs,
                     last_closes_window: !leaves_empty,
                 })
             }

@@ -1635,7 +1635,7 @@ impl BrowserWindowView {
                 }
                 self.dispatch(
                     Action::CloseTabs {
-                        tabs: vec![tab],
+                        tabs: self.state.tab_close_targets(vec![tab]),
                         last_closes_window: false,
                     },
                     window,

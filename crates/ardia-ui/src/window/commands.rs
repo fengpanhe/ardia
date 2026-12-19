@@ -887,7 +887,7 @@ impl BrowserWindowView {
                 ardia_telemetry::counts::add("selection_close_key_tabs", tabs.len() as u64);
                 self.dispatch(
                     Action::CloseTabs {
-                        tabs,
+                        tabs: self.state.tab_close_targets(tabs),
                         last_closes_window: false,
                     },
                     window,
@@ -907,13 +907,14 @@ impl BrowserWindowView {
                     if self.state.split_of(tab.as_str()).is_some() {
                         ardia_telemetry::counts::count("split_pane_closes");
                     }
-                    let leaves_empty = self.state.leaves_empty_window(&tab);
+                    let tabs = self.state.tab_close_targets(vec![tab]);
+                    let leaves_empty = self.state.leaves_empty_window_after_closing(&tabs);
                     if leaves_empty {
                         ardia_telemetry::counts::count(close_kept_window_field(from_menu()));
                     }
                     self.dispatch(
                         Action::CloseTabs {
-                            tabs: vec![tab],
+                            tabs,
                             last_closes_window: !leaves_empty,
                         },
                         window,
@@ -1732,10 +1733,11 @@ impl BrowserWindowView {
         if self.state.split_of(tab.as_str()).is_some() {
             ardia_telemetry::counts::count("split_pane_closes");
         }
-        let leaves_empty = self.state.leaves_empty_window(&tab);
+        let tabs = self.state.tab_close_targets(vec![tab.clone()]);
+        let leaves_empty = self.state.leaves_empty_window_after_closing(&tabs);
         self.dispatch(
             Action::CloseTabs {
-                tabs: vec![tab.clone()],
+                tabs,
                 last_closes_window: !leaves_empty,
             },
             window,

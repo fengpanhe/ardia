@@ -166,6 +166,42 @@ pub(crate) fn eligible(state: &BrowserState, tab: &Tab) -> bool {
 }
 
 impl BrowserState {
+    pub fn tab_close_targets(&self, tabs: Vec<TabId>) -> Vec<TabId> {
+        if !self.settings.tree_tabs
+            || !tabs
+                .iter()
+                .any(|id| self.tabs.get(id).is_some_and(|tab| tab.tree.collapsed))
+        {
+            return tabs;
+        }
+
+        let mut trees = HashMap::new();
+        let mut seen = HashSet::new();
+        let mut closing = Vec::with_capacity(tabs.len());
+        for id in tabs {
+            if !seen.insert(id.clone()) {
+                continue;
+            }
+            if let Some(tab) = self.tabs.get(&id).filter(|tab| tab.tree.collapsed) {
+                let tree = trees
+                    .entry((&tab.window_id, &tab.profile_id))
+                    .or_insert_with(|| TreeIndex::new(self, &tab.window_id, &tab.profile_id));
+                if let Some(branch) = tree.branch(&id) {
+                    closing.push(id);
+                    closing.extend(
+                        branch[1..]
+                            .iter()
+                            .filter(|row| seen.insert(row.id.clone()))
+                            .map(|row| row.id.clone()),
+                    );
+                    continue;
+                }
+            }
+            closing.push(id);
+        }
+        closing
+    }
+
     pub fn tree_branch_tabs(&self, tab: &TabId, descendants_only: bool) -> Option<Vec<TabId>> {
         if !self.settings.tree_tabs {
             return None;

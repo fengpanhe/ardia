@@ -295,10 +295,10 @@ fn window_warning(state: &BrowserState, next: &BrowserState, window: &WindowId) 
 }
 
 fn last_tab_warning(state: &BrowserState, next: &BrowserState, tabs: &[TabId]) -> Option<Warning> {
-    if !state.settings.warn_before_closing_last_tab || tabs.len() != 1 {
+    if !state.settings.warn_before_closing_last_tab {
         return None;
     }
-    let tab = state.tab(tabs[0].as_str())?;
+    let tab = state.tab(tabs.first()?.as_str())?;
     if tab.live.peek {
         return None;
     }
@@ -415,7 +415,10 @@ fn group_move_warning(
 pub fn warning_for(state: &BrowserState, next: &BrowserState, action: &Action) -> Option<Warning> {
     match action {
         Action::CloseWindow { window } => window_warning(state, next, window),
-        Action::CloseTabs { tabs, .. } => last_tab_warning(state, next, tabs),
+        Action::CloseTabs {
+            tabs,
+            last_closes_window,
+        } if *last_closes_window || tabs.len() == 1 => last_tab_warning(state, next, tabs),
         Action::CloseTabBranch {
             tab,
             descendants_only,
