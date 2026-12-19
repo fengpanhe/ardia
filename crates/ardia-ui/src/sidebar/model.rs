@@ -573,6 +573,12 @@ pub(super) struct FoldedRows<'a> {
 
 impl<'a> FoldedRows<'a> {
     pub(super) fn new(state: &BrowserState, window: &str, group: &'a TabGroup) -> Self {
+        if state.settings.tree_tabs && !group.pinned {
+            return Self {
+                active: None,
+                shown: &[],
+            };
+        }
         Self {
             active: page_active(state, window, group),
             shown: group.shown_tab_ids.as_deref().unwrap_or_default(),
@@ -589,6 +595,9 @@ impl<'a> FoldedRows<'a> {
     }
 
     pub(super) fn summary(&self, children: &[Entry]) -> (usize, bool) {
+        if self.active.is_none() && self.shown.is_empty() {
+            return (0, false);
+        }
         let mut count = 0;
         let mut extra = false;
         for child in children {
