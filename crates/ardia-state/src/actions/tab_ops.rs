@@ -1013,13 +1013,24 @@ impl Tx<'_> {
         else {
             return;
         };
+        let anchor = self
+            .s
+            .settings
+            .tree_tabs
+            .then(|| self.s.tab_tree(source))
+            .flatten()
+            .and_then(|tree| {
+                let root = tree.root(source)?;
+                tree.branch(&root.id)?.last().map(|row| row.id.clone())
+            })
+            .unwrap_or_else(|| source.clone());
         self.join_group(&group, copy);
         if let Some(w) = self.window_mut(window) {
             w.tab_ids.retain(|t| t != copy);
             let at = w
                 .tab_ids
                 .iter()
-                .position(|t| t == source)
+                .position(|t| t == &anchor)
                 .map_or(w.tab_ids.len(), |i| i + 1);
             w.tab_ids.insert(at, copy.clone());
         }

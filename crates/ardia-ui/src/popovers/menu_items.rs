@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use ardia_state::groups::GroupColor;
@@ -803,13 +804,21 @@ fn move_to(state: &BrowserState, window: &BrowserWindow, tab: &Tab, f: &Facts) -
                 .entry(),
         ]
     };
+    let profile_tabs = state.tree_branch_tabs(&tab.id, false);
     let destinations = destinations(
         state,
         window,
         std::slice::from_ref(&tab.id),
         f.incognito,
         |id| *id == tab.profile_id,
-        |id| move_to_profile(std::slice::from_ref(&tab.id), id),
+        |id| {
+            move_to_profile(
+                profile_tabs
+                    .as_deref()
+                    .unwrap_or(std::slice::from_ref(&tab.id)),
+                id,
+            )
+        },
         true,
     );
     MenuEntry::submenu(
@@ -1208,13 +1217,24 @@ pub fn multi_tab_menu(
             ],
         ));
     }
+    let profile_tabs = if state.settings.tree_tabs {
+        let selected: HashSet<_> = ids.iter().collect();
+        window
+            .tab_ids
+            .iter()
+            .filter(|id| selected.contains(id))
+            .cloned()
+            .collect()
+    } else {
+        ids.clone()
+    };
     let destinations = destinations(
         state,
         window,
         &ids,
         incognito,
         |id| tabs.iter().all(|t| t.profile_id == *id),
-        |id| move_to_profile(&ids, id),
+        |id| move_to_profile(&profile_tabs, id),
         true,
     );
     let move_to = MenuEntry::submenu(

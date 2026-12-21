@@ -24,7 +24,7 @@ impl Tx<'_> {
         if let Some(last) = &last {
             self.out.tab = Some(last.clone());
             if !background {
-                self.switch_to(last);
+                self.switch_to(&self.visible_profile_arrival(last));
             }
         }
         Ok(())
@@ -84,7 +84,14 @@ impl Tx<'_> {
                     .and_then(|a| w.tab_ids.iter().position(|t| t == a))
                     .map(|i| i + 1)
             })
-            .unwrap_or_else(|| self.arrival_index(&w, profile));
+            .unwrap_or_else(|| {
+                let at = self.arrival_index(&w, profile);
+                if self.s.settings.tree_tabs && section.1 == 2 {
+                    crate::tab_tree::TreeIndex::new(self.s, &window.id, profile).root_insertion(at)
+                } else {
+                    at
+                }
+            });
         let mut moved = (*tab).clone();
         moved.move_to_profile(profile.clone());
         moved.page = if tab.page.has_page() && !tab.url.is_empty() {
@@ -250,7 +257,7 @@ impl Tx<'_> {
             })
             .cloned();
         if let Some(last) = last.filter(|_| !background) {
-            self.switch_to(&last);
+            self.switch_to(&self.visible_profile_arrival(&last));
         }
         Ok(())
     }
@@ -442,8 +449,24 @@ impl Tx<'_> {
         }
         if let Some(last) = in_profile.last() {
             self.out.tab = Some(last.clone());
-            self.activate_in_place(last);
+            self.activate_in_place(&self.visible_profile_arrival(last));
         }
         Ok(())
+    }
+
+    fn visible_profile_arrival(&self, id: &TabId) -> TabId {
+        if self.s.settings.tree_tabs
+            && let Some(tree) = self.s.tab_tree(id)
+            && let Some(mut row) = tree.row(id)
+        {
+            while !row.visible {
+                let Some(parent) = row.parent.as_ref().and_then(|id| tree.row(id)) else {
+                    break;
+                };
+                row = parent;
+            }
+            return row.id.clone();
+        }
+        id.clone()
     }
 }

@@ -345,7 +345,7 @@ impl Tx<'_> {
                 let mut promoted = HashMap::new();
                 let tree = TreeIndex::from_positions(self.s, tabs, |tab| {
                     let previous = prev.tabs.get(&tab.id);
-                    if !keeps_tree_scope(self.s, prev, tab) {
+                    if !keeps_tree_window(self.s, prev, tab) {
                         return None;
                     }
                     let parent = tab.tree.parent_id.as_ref()?;
@@ -360,7 +360,7 @@ impl Tx<'_> {
                         parent_id: row.parent,
                         collapsed: tab.tree.collapsed
                             && row.descendants != 0
-                            && keeps_tree_scope(self.s, prev, tab),
+                            && keeps_tree_window(self.s, prev, tab),
                     };
                     if tab.tree != meta {
                         updates.push((row.id, meta));
@@ -393,9 +393,9 @@ impl Tx<'_> {
     }
 }
 
-fn keeps_tree_scope(next: &BrowserState, prev: &BrowserState, tab: &Tab) -> bool {
+fn keeps_tree_window(next: &BrowserState, prev: &BrowserState, tab: &Tab) -> bool {
     prev.tabs.get(&tab.id).is_none_or(|old| {
-        (old.window_id == tab.window_id && old.profile_id == tab.profile_id)
+        old.window_id == tab.window_id
             || prev.group_of(tab.id.as_str()).is_some_and(|before| {
                 next.group_of(tab.id.as_str())
                     .is_some_and(|after| before.id == after.id)
