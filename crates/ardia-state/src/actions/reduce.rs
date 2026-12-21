@@ -57,6 +57,10 @@ impl BrowserState {
             return self.tear_off(tabs, *frame, now, ids);
         }
         let activation = self.is_fast_activate(&action);
+        let hidden_active = match &action {
+            Action::ActivateSearchTab { tab, locate: false } => Some(tab.clone()),
+            _ => None,
+        };
         let tree_move = match &action {
             Action::MoveTree { tab, .. } | Action::ChangeTreeLevel { tab, .. } => Some(tab.clone()),
             _ => None,
@@ -83,7 +87,15 @@ impl BrowserState {
                 next.group_of(id.as_str()).map(|group| group.id.clone()),
             )
         });
-        let (next, out) = next.settled_with(self, now, ids, Some(out), &moved, restore);
+        let (next, out) = next.settled_with(
+            self,
+            now,
+            ids,
+            Some(out),
+            &moved,
+            restore,
+            hidden_active.as_ref(),
+        );
         if let Some((id, (window, parent, folder))) = tree_move.zip(expected)
             && (next
                 .tabs
@@ -121,7 +133,15 @@ impl BrowserState {
             return Ok((next, out));
         }
         validate_batch_sidebars(&next, self)?;
-        Ok(next.settled_with(self, now, ids, Some(out), &sidebar_moves, window_restore))
+        Ok(next.settled_with(
+            self,
+            now,
+            ids,
+            Some(out),
+            &sidebar_moves,
+            window_restore,
+            None,
+        ))
     }
 }
 

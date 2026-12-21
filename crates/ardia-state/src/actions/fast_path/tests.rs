@@ -101,7 +101,7 @@ fn full_settled_reduce(
     let mut tx = Tx::new(&mut next, now, &ids);
     tx.run(action).unwrap();
     let out = std::mem::take(&mut tx.out);
-    next.settled_with(state, now, &ids, Some(out), &HashSet::new(), None)
+    next.settled_with(state, now, &ids, Some(out), &HashSet::new(), None, None)
 }
 
 #[test]

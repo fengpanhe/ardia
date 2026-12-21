@@ -10,6 +10,8 @@ pub const CLOSE_TAB_BELOW_FALLBACKS: &str = "close_tab_below_fallbacks";
 const FEW_CLOSED_PER_WINDOW: usize = 8;
 const FEW_CANDIDATES: usize = 16;
 
+type BranchHistory<'a> = (&'a TabId, &'a [(TabId, crate::tabs::TreeMeta)]);
+
 impl BrowserState {
     pub fn close_successor(
         &self,
@@ -333,6 +335,8 @@ impl Tx<'_> {
             tab_id: Some(tab.id.clone()),
             restore_from: tab.page.pending_restore().map(str::to_owned),
             close_batch: batch.map(str::to_owned),
+            branch_root: None,
+            branch_children: Vec::new(),
             window_id: tab.window_id.clone(),
             index,
             profile_index,
@@ -492,6 +496,16 @@ impl Tx<'_> {
         record: bool,
         group_pick: Option<(WindowId, ProfileId, TabId)>,
     ) -> Vec<ClosedTab> {
+        self.remove_tabs_with_branch(ids, record, group_pick, None)
+    }
+
+    fn remove_tabs_with_branch(
+        &mut self,
+        ids: &[TabId],
+        record: bool,
+        group_pick: Option<(WindowId, ProfileId, TabId)>,
+        branch: Option<BranchHistory<'_>>,
+    ) -> Vec<ClosedTab> {
         let gone: HashSet<TabId> = ids
             .iter()
             .filter(|id| self.s.tabs.contains_key(*id))
@@ -500,7 +514,16 @@ impl Tx<'_> {
         if gone.is_empty() {
             return Vec::new();
         }
-        let batch = (gone.len() > 1).then(|| self.ids.next("batch"));
+        if branch.is_some() {
+            self.remember_emptied_folders(&gone);
+        }
+        let branch_root = branch.map(|(root, _)| root);
+        let tree = branch.map(|(_, tree)| {
+            tree.iter()
+                .map(|(id, meta)| (id, meta))
+                .collect::<HashMap<_, _>>()
+        });
+        let batch = (branch_root.is_some() || gone.len() > 1).then(|| self.ids.next("batch"));
         let mut closed = Vec::new();
         let windows: Vec<_> = self
             .s
@@ -533,7 +556,7 @@ impl Tx<'_> {
                 for at in std::iter::once(*first).chain(later.iter().copied()) {
                     let id = &w.tab_ids[at];
                     let tab = &self.s.tabs[id];
-                    if !tab.url.is_empty() || tab.is_pinned() {
+                    if branch_root.is_some() || !tab.url.is_empty() || tab.is_pinned() {
                         let small = w.kind == WindowKind::LittleArdia;
                         let entry = if let Some(positions) = &mut positions
                             && tab.window_id == w.id
@@ -551,6 +574,13 @@ impl Tx<'_> {
                         } else {
                             self.closed_entry(tab, batch.as_deref(), small)
                         };
+                        let mut entry = ClosedTab {
+                            branch_root: branch_root.cloned(),
+                            ..entry
+                        };
+                        if let Some(meta) = tree.as_ref().and_then(|tree| tree.get(id)) {
+                            entry.tab.tree = (*meta).clone();
+                        }
                         closed.push(entry);
                     }
                 }
@@ -613,6 +643,38 @@ impl Tx<'_> {
                     }
                 }
             }
+        }
+        if branch.is_some()
+            && let Some(first) = closed.first_mut()
+        {
+            first.branch_children = self
+                .s
+                .tabs
+                .values()
+                .filter_map(|tab| {
+                    if gone.contains(&tab.id) {
+                        return None;
+                    }
+                    let parent = tab
+                        .tree
+                        .parent_id
+                        .as_ref()
+                        .filter(|id| gone.contains(*id))?;
+                    let mut promoted = Some(parent);
+                    while let Some(id) = promoted.filter(|id| gone.contains(*id)) {
+                        promoted = self
+                            .s
+                            .tabs
+                            .get(id)
+                            .and_then(|tab| tab.tree.parent_id.as_ref());
+                    }
+                    Some(crate::closed::SurvivingBranchChild {
+                        tab: tab.id.clone(),
+                        previous_parent: parent.clone(),
+                        promoted_parent: promoted.cloned(),
+                    })
+                })
+                .collect();
         }
         self.settle_peeks(&gone);
         let tabs = Arc::make_mut(&mut self.s.tabs);
@@ -742,6 +804,33 @@ impl Tx<'_> {
         record: bool,
         keep: &HashSet<TabId>,
     ) {
+        self.close_tabs_inner(ids, last_closes_window, record, keep, None);
+    }
+
+    pub(super) fn close_branch_tabs(
+        &mut self,
+        root: &TabId,
+        ids: &[TabId],
+        last_closes_window: bool,
+        original_tree: &[(TabId, crate::tabs::TreeMeta)],
+    ) {
+        self.close_tabs_inner(
+            ids,
+            last_closes_window,
+            true,
+            &HashSet::new(),
+            Some((root, original_tree)),
+        );
+    }
+
+    fn close_tabs_inner(
+        &mut self,
+        ids: &[TabId],
+        last_closes_window: bool,
+        record: bool,
+        keep: &HashSet<TabId>,
+        branch: Option<BranchHistory<'_>>,
+    ) {
         let peeks: Vec<WindowId> = ids
             .iter()
             .filter_map(|id| self.s.tabs.get(id))
@@ -816,7 +905,7 @@ impl Tx<'_> {
                 }
             }
         }
-        self.remove_tabs(&regular, record);
+        self.remove_tabs_with_branch(&regular, record, None, branch);
         self.forget_returns_to(&left_top_apps);
         if switched > 0 {
             self.out

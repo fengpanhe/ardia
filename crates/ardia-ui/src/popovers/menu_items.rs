@@ -9,7 +9,7 @@ use ardia_state::settings::{AddressBar, BookmarksBar, SettingsPatch};
 use ardia_state::splits::SplitSide;
 use ardia_state::tabs::Tab;
 use ardia_state::windows::{BrowserWindow, WindowKind};
-use ardia_state::{Action, BrowserState, GroupId, GroupPatch, NewTab, TabId};
+use ardia_state::{Action, BrowserState, GroupId, GroupPatch, TabId};
 use gpui::{Hsla, SharedString};
 
 use crate::keybindings::hint;
@@ -376,6 +376,7 @@ pub const TAB_SYMBOLS: &[(&str, &str)] = &[
     ("leaveFolder", "folder.badge.minus"),
     ("newFolder", "folder.badge.plus"),
     ("ungroupTab", "folder.badge.minus"),
+    ("ungroupSelected", "folder.badge.minus"),
     ("newGroup", "folder.badge.plus"),
     ("moveToGroup", "folder"),
     ("moveToProfile", "person"),
@@ -405,6 +406,7 @@ pub const MULTI_TAB_SYMBOLS: &[(&str, &str)] = &[
     ("pinTiles", "square.grid.2x2"),
     ("moveToGroup", "folder"),
     ("ungroup", "folder.badge.minus"),
+    ("ungroupSelected", "folder.badge.minus"),
     ("moveToProfile", "person"),
     ("moveToWindow", "macwindow"),
     ("bookmarkTo", "bookmark"),
@@ -712,6 +714,60 @@ fn mute_items(state: &BrowserState, tab: &Tab) -> Vec<MenuEntry> {
     vec![item.entry(), site.entry()]
 }
 
+fn group_removal_items(
+    state: &BrowserState,
+    selected: &[TabId],
+    clear: Option<Msg>,
+) -> Vec<MenuEntry> {
+    let grouped: Vec<_> = selected
+        .iter()
+        .filter(|id| state.group_of(id.as_str()).is_some())
+        .cloned()
+        .collect();
+    if grouped.is_empty() {
+        return Vec::new();
+    }
+    let branches = state.with_tab_branches(&grouped);
+    let expanded = branches.len() > grouped.len();
+    let item = |id, title, tabs: Vec<TabId>| {
+        let count = tabs.len() as u64;
+        let mut item = MenuItem::new(id, title)
+            .icon(Icon::Folder)
+            .msg(store(Action::RemoveSelectedFromGroups { tabs }));
+        if let Some(clear) = &clear {
+            item = item
+                .msg(Msg::Count("selection_group_removals"))
+                .msg(Msg::CountBy("selection_group_removal_tabs", count))
+                .msg(clear.clone());
+        }
+        item.entry()
+    };
+    let title = if state.settings.tree_tabs {
+        match branches.len() {
+            1 => crate::i18n::tr("Remove from Group (1 tab)").to_owned(),
+            n => crate::i18n::tr("Remove from Group ({count} tabs)")
+                .replace("{count}", &n.to_string()),
+        }
+    } else {
+        "Remove from Group".to_owned()
+    };
+    let key = if clear.is_some() {
+        "ungroup"
+    } else {
+        "ungroupTab"
+    };
+    let mut items = vec![item(key, title, branches)];
+    if expanded {
+        let title = match grouped.len() {
+            1 => crate::i18n::tr("Remove Selected Tab Only").to_owned(),
+            n => crate::i18n::tr("Remove Only the {count} Selected Tabs")
+                .replace("{count}", &n.to_string()),
+        };
+        items.push(item("ungroupSelected", title, grouped));
+    }
+    items
+}
+
 fn grouping_items(
     state: &BrowserState,
     window: &BrowserWindow,
@@ -741,18 +797,11 @@ fn grouping_items(
     }
     let mut out = Vec::new();
     if !f.member_pin {
-        if f.group.is_some() {
-            out.push(
-                MenuItem::new("ungroupTab", "Remove from Group")
-                    .icon(Icon::Folder)
-                    .msg(store(Action::RemoveFromGroups {
-                        tabs: state
-                            .tree_branch_tabs(&tab.id, false)
-                            .unwrap_or_else(|| vec![tab.id.clone()]),
-                    }))
-                    .entry(),
-            );
-        }
+        out.extend(group_removal_items(
+            state,
+            std::slice::from_ref(&tab.id),
+            None,
+        ));
         if f.group.is_none() || !state.in_pinned_container(tab.id.as_str()) {
             out.push(
                 MenuItem::new("newGroup", "New Group")
@@ -1203,20 +1252,7 @@ pub fn multi_tab_menu(
             groups,
         ));
     }
-    let grouped = tabs
-        .iter()
-        .filter(|t| state.group_of(t.id.as_str()).is_some())
-        .count() as u64;
-    if grouped > 0 {
-        grouping.push(with_msgs(
-            MenuItem::new("ungroup", "Remove from Group").icon(Icon::Folder),
-            vec![
-                store(Action::RemoveFromGroups { tabs: ids.clone() }),
-                Msg::Count("selection_group_removals"),
-                Msg::CountBy("selection_group_removal_tabs", grouped),
-            ],
-        ));
-    }
+    grouping.extend(group_removal_items(state, &ids, Some(clear.clone())));
     let profile_tabs = if state.settings.tree_tabs {
         let selected: HashSet<_> = ids.iter().collect();
         window
@@ -1620,9 +1656,7 @@ pub fn group_menu_with(
             MenuEntry::Separator,
             MenuItem::new("nest", "New Nested Group")
                 .icon(Icon::Folder)
-                .msg(store(Action::NewNestedGroup {
-                    parent: group.clone(),
-                }))
+                .msg(Msg::NewEmptyGroup(Some(group.clone())))
                 .entry(),
         ],
     ));
@@ -1931,17 +1965,9 @@ pub fn sidebar_menu_with(
         ],
         new_tab_container_entries(state, &window.id, &window.profile_id),
         vec![
-            MenuItem::new("newGroup", "New Group")
+            MenuItem::new("newGroup", "New Folder…")
                 .icon(Icon::Folder)
-                .msg(store(Action::NewTab {
-                    window: window.id.clone(),
-                    tab: NewTab::default(),
-                }))
-                .msg(store(Action::SelectTabs {
-                    window: window.id.clone(),
-                    tabs: Vec::new(),
-                }))
-                .msg(Msg::command("newGroupWithTabs"))
+                .msg(Msg::NewEmptyGroup(None))
                 .entry(),
         ]
         .into_iter()

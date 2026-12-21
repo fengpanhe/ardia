@@ -156,6 +156,10 @@ pub enum Action {
     ActivateTab {
         tab: TabId,
     },
+    ActivateSearchTab {
+        tab: TabId,
+        locate: bool,
+    },
     SelectTabAt {
         window: WindowId,
         index: Option<usize>,
@@ -167,6 +171,12 @@ pub enum Action {
     CloseTabBranch {
         tab: TabId,
         descendants_only: bool,
+    },
+    CloseBranchTabs {
+        root: TabId,
+        tabs: Vec<TabId>,
+        last_closes_window: bool,
+        original_tree: Vec<(TabId, crate::tabs::TreeMeta)>,
     },
     CloseTabs {
         tabs: Vec<TabId>,
@@ -378,6 +388,9 @@ pub enum Action {
     RemoveFromGroups {
         tabs: Vec<TabId>,
     },
+    RemoveSelectedFromGroups {
+        tabs: Vec<TabId>,
+    },
     Ungroup {
         group: GroupId,
     },
@@ -389,6 +402,11 @@ pub enum Action {
     },
     DuplicateGroup {
         group: GroupId,
+    },
+    CreateEmptyGroup {
+        window: WindowId,
+        parent: Option<GroupId>,
+        name: String,
     },
     NewNestedGroup {
         parent: GroupId,
@@ -452,6 +470,11 @@ pub enum Action {
     SplitLinkTab {
         tab: TabId,
         page: TabId,
+    },
+    MoveGroupBeside {
+        group: GroupId,
+        target: GroupId,
+        after: bool,
     },
     MoveGroup {
         group: GroupId,

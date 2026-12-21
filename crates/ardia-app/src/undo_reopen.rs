@@ -197,6 +197,15 @@ fn close_again(state: &BrowserState, reopened: &Reopened) -> Option<Action> {
                 last_closes_window: !crate::close_warnings::leaves_empty_window(state, tab),
             })
         }
+        Reopened::Branch { root, tabs } if tabs.iter().all(|tab| state.tabs.contains_key(tab)) => {
+            Some(Action::CloseBranchTabs {
+                root: root.clone(),
+                tabs: tabs.clone(),
+                last_closes_window: false,
+                original_tree: Vec::new(),
+            })
+        }
+        Reopened::Branch { .. } => None,
         Reopened::Window(window) => {
             state.window(window.as_str())?;
             Some(Action::CloseWindow {
@@ -216,6 +225,8 @@ fn asks_to_close(action: &Action) -> bool {
     matches!(
         action,
         Action::CloseTabs { .. }
+            | Action::CloseTabBranch { .. }
+            | Action::CloseBranchTabs { .. }
             | Action::CloseWindow { .. }
             | Action::CloseGroup { .. }
             | Action::DeleteGroup { .. }

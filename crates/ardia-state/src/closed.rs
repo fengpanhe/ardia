@@ -62,6 +62,18 @@ pub struct ClosedTab {
         deserialize_with = "json::lenient"
     )]
     pub close_batch: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "json::lenient"
+    )]
+    pub branch_root: Option<TabId>,
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "json::lenient"
+    )]
+    pub branch_children: Vec<SurvivingBranchChild>,
     #[serde(default, deserialize_with = "json::lenient")]
     pub window_id: WindowId,
     #[serde(default, deserialize_with = "json::lenient")]
@@ -106,7 +118,20 @@ pub struct ClosedTab {
     pub extra: Fields,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SurvivingBranchChild {
+    pub tab: TabId,
+    pub previous_parent: TabId,
+    pub promoted_parent: Option<TabId>,
+}
+
 impl ClosedTab {
+    pub fn branch_batch(&self) -> Option<&str> {
+        self.branch_root.as_ref()?;
+        self.close_batch.as_deref()
+    }
+
     pub fn row_is_valid(row: &Value) -> bool {
         row.as_object().is_some_and(|f| {
             json::string(f.get("id")) && f.get("tab").is_some_and(TabSnapshot::row_is_valid)
@@ -530,8 +555,27 @@ impl ClosedLists {
 
     pub fn push_tabs(&mut self, entries: impl IntoIterator<Item = ClosedTab>) {
         self.tabs.extend(entries);
-        let over = self.tabs.len().saturating_sub(MAX_CLOSED_TABS);
-        self.tabs.drain(..over);
+        let mut previous_branch = None;
+        let mut kept = 0;
+        let first = self.tabs.iter().rposition(|entry| {
+            let branch = entry.branch_batch();
+            if branch.is_none() || branch != previous_branch {
+                kept += 1;
+            }
+            previous_branch = branch;
+            kept > MAX_CLOSED_TABS
+        });
+        if let Some(last_expired) = first {
+            let branch = self.tabs[last_expired].branch_batch();
+            let expired = match branch {
+                Some(batch) => self.tabs[last_expired..]
+                    .iter()
+                    .take_while(|entry| entry.branch_batch() == Some(batch))
+                    .count(),
+                None => 1,
+            };
+            self.tabs.drain(..last_expired + expired);
+        }
     }
 
     pub fn push_cleaned_batch(

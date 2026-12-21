@@ -57,7 +57,7 @@ impl AppCoordinator {
 
     pub fn dispatch_action(&self, action: Action) -> Result<Outcome, ActionError> {
         self.note_close_request(&action);
-        if let Action::ActivateTab { tab } = &action
+        if let Action::ActivateTab { tab } | Action::ActivateSearchTab { tab, .. } = &action
             && self.hands_off_pin(tab)
         {
             return Ok(Outcome::default());
@@ -135,11 +135,13 @@ impl AppCoordinator {
         };
         let arranged = self.arrangement_before(&action);
         let click = match &action {
-            Action::ActivateTab { tab } => self.store.read(|state| {
-                let target = state.tab(tab.as_str())?;
-                let from = state.active_tab(target.window_id.as_str())?;
-                Some((Arc::clone(from), self.clock_now()))
-            }),
+            Action::ActivateTab { tab } | Action::ActivateSearchTab { tab, .. } => {
+                self.store.read(|state| {
+                    let target = state.tab(tab.as_str())?;
+                    let from = state.active_tab(target.window_id.as_str())?;
+                    Some((Arc::clone(from), self.clock_now()))
+                })
+            }
             _ => None,
         };
         let outcome = self.store.dispatch(action)?;
@@ -347,7 +349,9 @@ impl AppCoordinator {
                 profile: Some(profile),
                 ..
             } => Some(profile.clone()),
-            Action::ActivateTab { tab } | Action::Navigate { tab, .. } => self
+            Action::ActivateTab { tab }
+            | Action::ActivateSearchTab { tab, .. }
+            | Action::Navigate { tab, .. } => self
                 .store
                 .snapshot()
                 .tab(tab.as_str())

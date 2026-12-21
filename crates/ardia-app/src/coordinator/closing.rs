@@ -90,6 +90,7 @@ impl AppCoordinator {
         let closes = match action {
             Action::CloseTabs { .. }
             | Action::CloseTabBranch { .. }
+            | Action::CloseBranchTabs { .. }
             | Action::UnloadTopApp { .. }
             | Action::CloseSyncedTabs { .. }
             | Action::CloseTabsClosedElsewhere { .. }
@@ -205,7 +206,7 @@ impl AppCoordinator {
             }
         }
         let me = self.weak();
-        let action = action.clone();
+        let action = self.branch_close_before_asking(action);
         let consent = ardia_telemetry::counts::consent_in_scope();
         let all_or_nothing = matches!(
             action,
@@ -275,6 +276,39 @@ impl AppCoordinator {
             coordinator.finish_closing(action, all, &staying, fronts, &asked_tabs);
         }));
         true
+    }
+
+    fn branch_close_before_asking(&self, action: &Action) -> Action {
+        self.store.read(|state| {
+            let (root, tabs, last_closes_window) = match action {
+                Action::CloseTabBranch {
+                    tab,
+                    descendants_only,
+                } => {
+                    let Some(tabs) = state.tree_branch_tabs(tab, *descendants_only) else {
+                        return action.clone();
+                    };
+                    (tab, tabs, false)
+                }
+                Action::CloseBranchTabs {
+                    root,
+                    tabs,
+                    last_closes_window,
+                    ..
+                } => (root, tabs.clone(), *last_closes_window),
+                _ => return action.clone(),
+            };
+            let original_tree = tabs
+                .iter()
+                .filter_map(|id| state.tabs.get(id).map(|tab| (id.clone(), tab.tree.clone())))
+                .collect();
+            Action::CloseBranchTabs {
+                root: root.clone(),
+                tabs,
+                last_closes_window,
+                original_tree,
+            }
+        })
     }
 
     fn restore_fronts(&self, fronts: &[TabId], asked: &HashSet<TabId>) {
@@ -395,6 +429,9 @@ impl AppCoordinator {
                 Action::CloseTabs {
                     last_closes_window: true,
                     ..
+                } | Action::CloseBranchTabs {
+                    last_closes_window: true,
+                    ..
                 }
             );
             let action = self.closing_after_asking(action, &expected, staying, last_closes_window);
@@ -442,6 +479,15 @@ impl AppCoordinator {
         ) {
             return (staying.is_empty() && matches_expected(&action)).then_some(action);
         }
+        let branch = match &action {
+            Action::CloseTabBranch { tab, .. } => Some((tab.clone(), Vec::new())),
+            Action::CloseBranchTabs {
+                root,
+                original_tree,
+                ..
+            } => Some((root.clone(), original_tree.clone())),
+            _ => None,
+        };
         let replay = match &action {
             Action::CloseGroup { group } if !staying.is_empty() => {
                 self.dispatch_quietly(Action::RemoveFromGroups {
@@ -459,9 +505,17 @@ impl AppCoordinator {
         {
             return Some(replay);
         }
-        let close = |tabs: Vec<TabId>| Action::CloseTabs {
-            tabs,
-            last_closes_window,
+        let close = |tabs: Vec<TabId>| match &branch {
+            Some((root, original_tree)) => Action::CloseBranchTabs {
+                root: root.clone(),
+                tabs,
+                last_closes_window,
+                original_tree: original_tree.clone(),
+            },
+            None => Action::CloseTabs {
+                tabs,
+                last_closes_window,
+            },
         };
         let everything = close(expected.to_vec());
         if keeps_stayers(&everything) {

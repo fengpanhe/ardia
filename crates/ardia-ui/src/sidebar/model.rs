@@ -453,6 +453,51 @@ fn visible_tree_entries(entries: &[Entry], tree: &ardia_state::tab_tree::TreeInd
         .collect()
 }
 
+fn insert_empty_groups(
+    entries: &mut Vec<Entry>,
+    groups: &HashMap<Option<GroupId>, Vec<Arc<TabGroup>>>,
+    positions: &HashMap<&TabId, usize>,
+    parent: Option<GroupId>,
+    depth: usize,
+) {
+    let empty = groups.get(&parent);
+    if let Some(groups) = empty {
+        entries.extend(groups.iter().map(|group| Entry::Group {
+            group: Arc::clone(group),
+            depth,
+            count: 0,
+            children: Vec::new(),
+        }));
+        entries.sort_by_key(|entry| match entry {
+            Entry::Group { group, .. } if group.tab_ids.is_empty() => {
+                (group.empty_position.unwrap_or(usize::MAX), false)
+            }
+            _ => (
+                entry
+                    .tab_ids()
+                    .first()
+                    .and_then(|id| positions.get(id).copied())
+                    .unwrap_or(usize::MAX),
+                true,
+            ),
+        });
+    }
+    for entry in entries {
+        if let Entry::Group {
+            group, children, ..
+        } = entry
+        {
+            insert_empty_groups(
+                children,
+                groups,
+                positions,
+                Some(group.id.clone()),
+                depth + 1,
+            );
+        }
+    }
+}
+
 fn build_sections(
     state: &BrowserState,
     window: &str,
@@ -491,13 +536,43 @@ fn build_sections(
             None => unpinned.push(tab),
         }
     }
-    let unpinned = build(state, &unpinned);
+    let mut pinned = build(state, &pinned);
+    let mut unpinned = build(state, &unpinned);
+    if let Some(w) = state.window(window) {
+        let profile = profile.unwrap_or(&w.profile_id);
+        let mut pinned_empty = HashMap::<_, Vec<_>>::new();
+        let mut unpinned_empty = HashMap::<_, Vec<_>>::new();
+        for group in state
+            .groups
+            .values()
+            .filter(|g| g.window_id == w.id && &g.profile_id == profile && g.tab_ids.is_empty())
+        {
+            let lane = if group.pinned {
+                &mut pinned_empty
+            } else {
+                &mut unpinned_empty
+            };
+            lane.entry(group.parent_id.clone())
+                .or_default()
+                .push(Arc::clone(group));
+        }
+        if !pinned_empty.is_empty() || !unpinned_empty.is_empty() {
+            let positions = w
+                .tab_ids
+                .iter()
+                .enumerate()
+                .map(|(at, id)| (id, at))
+                .collect();
+            insert_empty_groups(&mut pinned, &pinned_empty, &positions, None, 0);
+            insert_empty_groups(&mut unpinned, &unpinned_empty, &positions, None, 0);
+        }
+    }
     let visible_unpinned = tree
         .as_ref()
         .filter(|tree| tree.rows.iter().any(|row| !row.visible))
         .map(|tree| visible_tree_entries(&unpinned, tree));
     Sections {
-        pinned: build(state, &pinned),
+        pinned,
         unpinned,
         tree_lines: Rc::new(tree.as_ref().map_or_else(HashMap::new, |tree| {
             super::tree_lines::project(tree, state.settings.tree_tab_indent)

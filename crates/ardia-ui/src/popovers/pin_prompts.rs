@@ -189,6 +189,35 @@ pub fn rename_folder(
     );
 }
 
+pub fn new_empty_group(
+    host: &Arc<dyn UiHost>,
+    emit: &Emit,
+    window_id: &WindowId,
+    parent: Option<GroupId>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let id = window_id.clone();
+    ask(
+        host,
+        emit,
+        window_id,
+        TextPrompt {
+            confirm: "Create".into(),
+            ..folder_name_prompt("Name Folder", "")
+        },
+        move |name| {
+            (!name.trim().is_empty()).then_some(Msg::Store(Action::CreateEmptyGroup {
+                window: id,
+                parent,
+                name,
+            }))
+        },
+        window,
+        cx,
+    );
+}
+
 pub fn renames_group_in_sheet(state: &BrowserState, window_id: &WindowId) -> bool {
     let id = window_id.as_str();
     let Some(window) = state.window(id) else {

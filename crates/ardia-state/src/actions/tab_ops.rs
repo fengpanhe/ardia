@@ -296,6 +296,10 @@ impl Tx<'_> {
     }
 
     pub(crate) fn activate(&mut self, id: &TabId) {
+        self.activate_with_reveal(id, true);
+    }
+
+    fn activate_with_reveal(&mut self, id: &TabId, reveal: bool) {
         let Some(tab) = self.s.tabs.get(id).cloned() else {
             return;
         };
@@ -305,19 +309,25 @@ impl Tx<'_> {
         if let Some((next, holder)) = crate::pin_share::handed_off(self.s, id) {
             self.out.changes.note_settled(self.s, &next);
             *self.s = next;
-            return self.activate(&holder);
+            return self.activate_with_reveal(&holder, reveal);
         }
-        self.activate_in_place(id);
+        self.activate_in_place_with_reveal(id, reveal);
     }
 
     pub(crate) fn activate_in_place(&mut self, id: &TabId) {
+        self.activate_in_place_with_reveal(id, true);
+    }
+
+    fn activate_in_place_with_reveal(&mut self, id: &TabId, reveal: bool) {
         let Some(tab) = self.s.tabs.get(id).cloned() else {
             return;
         };
         if tab.live.peek {
             return;
         }
-        self.reveal_tree_tab(id);
+        if reveal {
+            self.reveal_tree_tab(id);
+        }
         let holder = (!tab.url.is_empty() && !tab.page.has_page())
             .then(|| crate::pin_share::holder_of(self.s, id).cloned())
             .flatten();
@@ -759,6 +769,10 @@ impl Tx<'_> {
     }
 
     pub(super) fn switch_to(&mut self, id: &TabId) {
+        self.switch_to_with_reveal(id, true);
+    }
+
+    pub(super) fn switch_to_with_reveal(&mut self, id: &TabId, reveal: bool) {
         let Some(tab) = self.s.tabs.get(id).cloned() else {
             return;
         };
@@ -767,7 +781,7 @@ impl Tx<'_> {
             .windows
             .get(&tab.window_id)
             .and_then(|w| w.active_tab().cloned());
-        self.activate(id);
+        self.activate_with_reveal(id, reveal);
         if shown.is_some_and(|shown| shown != *id && !self.switch_keeps_openers(&shown, id)) {
             self.forget_openers(&tab.window_id, &tab.profile_id);
         }

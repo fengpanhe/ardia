@@ -1629,18 +1629,39 @@ impl BrowserWindowView {
                     self.refocus_page(window, cx);
                 }
             }
+            Msg::SelectSearchTab { tab, locate } => {
+                let Some(listed) = self.state.tab(tab.as_str()) else {
+                    return;
+                };
+                let id = listed.window_id.clone();
+                let profile = listed.profile_id.clone();
+                let front = crate::switch_tab::window_to_bring_forward(&self.state, &tab);
+                if locate && !self.state.sidebar_shown(id.as_str()) {
+                    self.host
+                        .dispatch(Action::ToggleSidebar { window: id.clone() });
+                }
+                self.host.dispatch(Action::ActivateSearchTab {
+                    tab: tab.clone(),
+                    locate,
+                });
+                crate::switch_tab::bring_forward(&*self.host, front);
+                self.on_store(Topics::ALL, window, cx);
+                if locate {
+                    use crate::sidebar::search_tabs::reveal_sidebar_tab;
+                    if id == self.window_id {
+                        reveal_sidebar_tab(window, id, profile, tab);
+                    } else if let Some(handle) = crate::window::WindowRegistry::get(&id, cx) {
+                        let _ = handle.update(cx, |_, window, _| {
+                            reveal_sidebar_tab(window, id, profile, tab);
+                        });
+                    }
+                }
+            }
             Msg::CloseTab(tab) => {
                 if self.state.split_of(tab.as_str()).is_some() {
                     ardia_telemetry::counts::count("split_pane_closes");
                 }
-                self.dispatch(
-                    Action::CloseTabs {
-                        tabs: self.state.tab_close_targets(vec![tab]),
-                        last_closes_window: false,
-                    },
-                    window,
-                    cx,
-                )
+                self.dispatch(self.state.single_tab_close(tab, false), window, cx)
             }
             Msg::PressTabClose(tab) => {
                 if ardia_state::closed::is_closed_pin(&self.state, &tab) {
@@ -1871,6 +1892,14 @@ impl BrowserWindowView {
             Msg::GroupToBookmarksBar(group) => self.group_to_bookmarks_bar(group, window, cx),
             Msg::BookmarkTabsToNewFolder(tabs) => self.bookmark_tabs_to_new_folder(tabs, cx),
             Msg::SplitEmpty { tab, msg } => self.split_empty_msg(tab, msg, window, cx),
+            Msg::NewEmptyGroup(parent) => crate::popovers::pin_prompts::new_empty_group(
+                &self.host,
+                &self.emit,
+                &self.window_id,
+                parent,
+                window,
+                cx,
+            ),
             Msg::NewTabInGroup(group) => self.new_tab_in_group(group, window, cx),
             Msg::NewGroupWithTabs(tabs) => self.new_group_with_tabs(tabs, window, cx),
             Msg::PaneOverlay(msg) => self.pane_overlay(msg, window, cx),

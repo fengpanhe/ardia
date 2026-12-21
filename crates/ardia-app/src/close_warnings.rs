@@ -166,6 +166,7 @@ pub fn may_warn(action: &Action) -> bool {
         Action::CloseWindow { .. }
             | Action::CloseTabs { .. }
             | Action::CloseTabBranch { .. }
+            | Action::CloseBranchTabs { .. }
             | Action::CloseGroup { .. }
             | Action::MoveTabsToProfile { .. }
             | Action::DropTabsInProfile { .. }
@@ -418,6 +419,11 @@ pub fn warning_for(state: &BrowserState, next: &BrowserState, action: &Action) -
         Action::CloseTabs {
             tabs,
             last_closes_window,
+        }
+        | Action::CloseBranchTabs {
+            tabs,
+            last_closes_window,
+            ..
         } if *last_closes_window || tabs.len() == 1 => last_tab_warning(state, next, tabs),
         Action::CloseTabBranch {
             tab,

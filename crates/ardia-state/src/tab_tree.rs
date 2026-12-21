@@ -166,6 +166,52 @@ pub(crate) fn eligible(state: &BrowserState, tab: &Tab) -> bool {
 }
 
 impl BrowserState {
+    pub fn with_tab_branches(&self, tabs: &[TabId]) -> Vec<TabId> {
+        if !self.settings.tree_tabs {
+            return tabs.to_vec();
+        }
+        let mut scopes = HashMap::new();
+        let mut seen = HashSet::new();
+        let mut members = Vec::new();
+        for id in tabs {
+            if !seen.insert(id.clone()) {
+                continue;
+            }
+            members.push(id.clone());
+            if let Some(tab) = self.tabs.get(id) {
+                let tree = scopes
+                    .entry((&tab.window_id, &tab.profile_id))
+                    .or_insert_with(|| TreeIndex::new(self, &tab.window_id, &tab.profile_id));
+                if let Some(branch) = tree.branch(id) {
+                    members.extend(
+                        branch[1..]
+                            .iter()
+                            .map(|row| row.id.clone())
+                            .filter(|id| seen.insert(id.clone())),
+                    );
+                }
+            }
+        }
+        members
+    }
+
+    pub fn single_tab_close(&self, tab: TabId, last_closes_window: bool) -> crate::Action {
+        let tabs = self.tab_close_targets(vec![tab.clone()]);
+        if tabs.len() > 1 {
+            crate::Action::CloseBranchTabs {
+                root: tab,
+                tabs,
+                last_closes_window,
+                original_tree: Vec::new(),
+            }
+        } else {
+            crate::Action::CloseTabs {
+                tabs,
+                last_closes_window,
+            }
+        }
+    }
+
     pub fn tab_close_targets(&self, tabs: Vec<TabId>) -> Vec<TabId> {
         if !self.settings.tree_tabs
             || !tabs

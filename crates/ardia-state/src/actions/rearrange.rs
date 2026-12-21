@@ -22,12 +22,13 @@ impl Tx<'_> {
         }
         self.set_groups(groups);
         for placed in &to.tabs {
-            let moved = self
-                .s
-                .tabs
-                .get(&placed.id)
-                .is_some_and(|t| t.pin != placed.pin || t.pinned_url != placed.pinned_url);
+            let moved = self.s.tabs.get(&placed.id).is_some_and(|t| {
+                t.pin != placed.pin
+                    || t.pinned_url != placed.pinned_url
+                    || t.tree.parent_id != placed.parent_id
+            });
             if moved && let Some(tab) = self.tab_mut(&placed.id) {
+                tab.tree.parent_id = placed.parent_id.clone();
                 tab.pin = placed.pin.clone();
                 tab.pinned_url = placed.pinned_url.clone();
             }

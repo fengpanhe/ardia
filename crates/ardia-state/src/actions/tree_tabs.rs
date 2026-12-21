@@ -142,6 +142,7 @@ impl Tx<'_> {
         let inside_tab = matches!(&drop, TreeDrop::Inside(_));
         let inside_folder = matches!(&drop, TreeDrop::InsideFolder(_));
         let before = matches!(&drop, TreeDrop::Before(_) | TreeDrop::BeforeFolder(_));
+        let mut empty_folder = None;
         let (position, parent, folder) = match drop {
             TreeDrop::Before(target) | TreeDrop::After(target) | TreeDrop::Inside(target) => {
                 let rows = tree
@@ -178,14 +179,20 @@ impl Tx<'_> {
                     original.iter().position(is_member)
                 } else {
                     original.iter().rposition(is_member)
+                };
+                let position = position.map_or_else(
+                    || group.empty_slot(&self.s.groups, &original),
+                    |at| at + usize::from(!before),
+                );
+                if group.tab_ids.is_empty() && !inside_folder {
+                    empty_folder = Some(target.clone());
                 }
-                .ok_or(ActionError::Invalid("the folder has no tabs"))?;
                 let folder = if inside_folder {
                     Some(target)
                 } else {
                     group.parent_id.clone()
                 };
-                (position + usize::from(!before), None, folder)
+                (position, None, folder)
             }
             TreeDrop::SegmentEnd => {
                 let tail = tree
@@ -197,6 +204,7 @@ impl Tx<'_> {
             }
         };
         if source.folder != folder {
+            self.remember_emptied_folders(&moving);
             let keep: HashSet<_> = folder
                 .iter()
                 .flat_map(|id| {
@@ -224,6 +232,10 @@ impl Tx<'_> {
                 .iter()
                 .take_while(|row| row.position < position)
                 .count();
+        if let Some(folder) = empty_folder {
+            self.group_mut(&folder).unwrap().empty_position =
+                Some(at + if before { members.len() } else { 0 });
+        }
         order.splice(at..at, members);
         if order != original || source.folder != folder {
             self.window_mut(&window).unwrap().tab_ids = order.clone();
@@ -252,35 +264,6 @@ impl Tx<'_> {
         Ok(())
     }
 
-    pub(super) fn with_tab_branches(&self, tabs: &[TabId]) -> Vec<TabId> {
-        if !self.s.settings.tree_tabs {
-            return tabs.to_vec();
-        }
-        let mut scopes = HashMap::new();
-        let mut seen = HashSet::new();
-        let mut members = Vec::new();
-        for id in tabs {
-            if !seen.insert(id.clone()) {
-                continue;
-            }
-            members.push(id.clone());
-            if let Some(tab) = self.s.tabs.get(id) {
-                let tree = scopes
-                    .entry((&tab.window_id, &tab.profile_id))
-                    .or_insert_with(|| TreeIndex::new(self.s, &tab.window_id, &tab.profile_id));
-                if let Some(branch) = tree.branch(id) {
-                    members.extend(
-                        branch[1..]
-                            .iter()
-                            .map(|row| row.id.clone())
-                            .filter(|id| seen.insert(id.clone())),
-                    );
-                }
-            }
-        }
-        members
-    }
-
     pub(super) fn remap_group_trees(&mut self, tabs: &HashMap<TabId, TabId>) {
         for id in tabs.values() {
             let Some(parent) = self.s.tabs[id].tree.parent_id.as_ref() else {
@@ -291,7 +274,12 @@ impl Tx<'_> {
         }
     }
 
-    pub(super) fn normalize_tab_trees(&mut self, prev: &BrowserState, tracked: bool) {
+    pub(super) fn normalize_tab_trees(
+        &mut self,
+        prev: &BrowserState,
+        tracked: bool,
+        hidden_active: Option<&TabId>,
+    ) {
         let containers_changed = !Arc::ptr_eq(&self.s.groups, &prev.groups)
             || !Arc::ptr_eq(&self.s.splits, &prev.splits);
         let enabled = self.s.settings.tree_tabs && !prev.settings.tree_tabs;
@@ -384,7 +372,11 @@ impl Tx<'_> {
                             .get(&w.id)
                             .is_none_or(|before| before.active_tab() != w.active_tab())
                 })
-                .filter_map(|w| w.active_tab().cloned())
+                .filter_map(|w| {
+                    w.active_tab()
+                        .filter(|id| Some(*id) != hidden_active)
+                        .cloned()
+                })
                 .collect();
             for id in active {
                 self.reveal_tree_tab(&id);

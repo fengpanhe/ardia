@@ -2804,6 +2804,39 @@ impl DropContext {
                 }
             }
         }
+        fn empty_heads(
+            entries: &[crate::sidebar::model::Entry],
+            pins: &mut HashMap<TabId, Option<TabPin>>,
+            folded: &mut HashMap<TabId, FoldedHead>,
+        ) {
+            for entry in entries {
+                if let crate::sidebar::model::Entry::Group {
+                    group, children, ..
+                } = entry
+                {
+                    if group.tab_ids.is_empty() {
+                        let key = drag_motion::group_row_key(&group.id);
+                        pins.insert(
+                            key.clone(),
+                            (group.pinned && group.parent_id.is_none()).then_some(TabPin::Row),
+                        );
+                        folded.insert(
+                            key.clone(),
+                            FoldedHead {
+                                first: key.clone(),
+                                last: key,
+                                members: Rc::from([]),
+                                parent: group.parent_id.clone(),
+                                collapsed: group.collapsed,
+                            },
+                        );
+                    }
+                    empty_heads(children, pins, folded);
+                }
+            }
+        }
+        empty_heads(&sections.pinned, &mut pins, &mut folded);
+        empty_heads(&sections.unpinned, &mut pins, &mut folded);
         (
             Rc::new(pins),
             Rc::new(groups),
@@ -3574,6 +3607,20 @@ pub fn group_drop_messages(
     spot: &DropSpot,
     members: &HashSet<TabId>,
 ) -> Vec<Msg> {
+    if let DropSpot::BeforeRow(key) | DropSpot::AfterRow(key) = spot
+        && let Some(target) = folded_group_id(key)
+        && (members.is_empty() || folded.get(key).is_some_and(|head| head.members.is_empty()))
+    {
+        return if target == group.as_str() {
+            Vec::new()
+        } else {
+            vec![Msg::Store(Action::MoveGroupBeside {
+                group,
+                target: GroupId::new(target),
+                after: matches!(spot, DropSpot::AfterRow(_)),
+            })]
+        };
+    }
     group_drop_place(order, pins, groups, folded, &group, spot, members)
         .map(|place| {
             Msg::Store(Action::MoveGroup {

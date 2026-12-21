@@ -17,6 +17,7 @@ use crate::scale::{px, snap_to_device};
 use crate::sidebar::motion_clock;
 use ardia_state::group_names::{Member, group_label};
 use ardia_state::groups::{self, GroupColor, TabGroup};
+use ardia_state::tabs::Tab;
 use ardia_state::{Action, GroupId, GroupPatch, TabId};
 use ardia_theme::RgbaColor;
 use ardia_theme::layout::sidebar;
@@ -189,13 +190,17 @@ pub fn close_control(c: &Chrome, group: &TabGroup) -> Option<CloseControl> {
 }
 
 pub fn label_of(c: &Chrome, group: &TabGroup) -> String {
+    state_label(c.state, group)
+}
+
+pub(super) fn state_label(state: &ardia_state::BrowserState, group: &TabGroup) -> String {
     if !group.name.is_empty() {
         return group.name.clone();
     }
     let members: Vec<Member> = group
         .tab_ids
         .iter()
-        .filter_map(|id| c.state.tab(id.as_str()))
+        .filter_map(|id| state.tab(id.as_str()))
         .map(|t| Member {
             url: &t.url,
             title: &t.title,
@@ -491,7 +496,18 @@ fn header(c: &Chrome, group: &Arc<TabGroup>, state: HeaderState) -> AnyElement {
         .tab_ids
         .first()
         .and_then(|id| c.state.tab(id.as_str()))
-        .cloned();
+        .cloned()
+        .or_else(|| {
+            group.tab_ids.is_empty().then(|| {
+                Arc::new(Tab::new(
+                    crate::sidebar::drag_motion::group_row_key(&group.id),
+                    group.window_id.clone(),
+                    group.profile_id.clone(),
+                    "",
+                    0,
+                ))
+            })
+        });
     let drag_source = lead.filter(|_| !renaming).map(|lead| {
         (
             crate::sidebar::tab_row::drag_payload(c, &lead),

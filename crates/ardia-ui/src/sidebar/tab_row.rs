@@ -717,9 +717,23 @@ pub fn close_control(c: &Chrome, tab: &Tab) -> CloseControl {
         None => title.to_owned(),
     };
     if !c.state.in_pinned_container(tab.id.as_str()) {
+        let descendants = c
+            .sections
+            .tree
+            .as_ref()
+            .and_then(|tree| tree.row(&tab.id))
+            .map_or(0, |row| row.descendants);
+        let tooltip = match (descendants, tab.tree.collapsed) {
+            (0, _) => shortcut("Close Tab"),
+            (n, true) => shortcut(
+                &crate::i18n::tr("Close Branch ({count} tabs)")
+                    .replace("{count}", &(n + 1).to_string()),
+            ),
+            (_, false) => shortcut(crate::i18n::tr("Close This Tab and Keep Its Children")),
+        };
         return CloseControl {
             glyph: Icon::XMark,
-            tooltip: shortcut("Close Tab"),
+            tooltip,
         };
     }
     if !tab.page.has_page() {

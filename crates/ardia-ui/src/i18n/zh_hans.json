@@ -1645,6 +1645,10 @@
  "Remove Pinned Tab": "移除置顶标签页",
  "Remove Shortcut": "移除快捷键",
  "Remove from Folder": "移出文件夹",
+ "Remove from Group (1 tab)": "移出分组（1 个标签页）",
+ "Remove from Group ({count} tabs)": "移出分组（{count} 个标签页）",
+ "Remove Selected Tab Only": "仅移出所选标签页",
+ "Remove Only the {count} Selected Tabs": "仅移出所选 {count} 个标签页",
  "Remove from Group": "移出分组",
  "Remove from History": "从历史记录中移除",
  "Remove from List": "从列表中移除",
@@ -2490,6 +2494,11 @@
  "Expand Branch": "展开分支",
  "Collapse Branch": "折叠分支",
  "Collapse All": "折叠全部",
+ "Close Branch ({count} tabs)": "关闭分支（{count} 个标签页）",
+ "Close This Tab and Keep Its Children": "仅关闭此页，保留子标签",
+ "Locate in Tree": "在树中定位",
+ "Branch · 1 tab": "分支 · 1 个标签页",
+ "Branch · {count} tabs": "分支 · {count} 个标签页",
  "Close Branch": "关闭分支",
  "Close Descendants": "关闭所有下级标签页"
 }

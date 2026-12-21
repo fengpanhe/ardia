@@ -368,7 +368,11 @@ impl BrowserState {
                 .cloned()
                 .collect();
             discarded += g.tab_ids.len() - tab_ids.len();
-            if tab_ids.is_empty() {
+            if tab_ids.is_empty()
+                && (!g.keeps_empty()
+                    || !profile_ok(&g.profile_id)
+                    || windows.get(&g.window_id).is_none_or(|w| !w.kind.has_tabs()))
+            {
                 discarded += 1;
                 continue;
             }

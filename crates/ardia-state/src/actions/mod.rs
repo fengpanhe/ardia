@@ -113,6 +113,7 @@ pub struct Outcome {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Reopened {
     Tab(TabId),
+    Branch { root: TabId, tabs: Vec<TabId> },
     Window(WindowId),
     Group(GroupId),
 }
@@ -587,6 +588,23 @@ impl<'a> Tx<'a> {
                 self.switch_to(&tab);
                 Ok(())
             }
+            Action::ActivateSearchTab { tab, locate } => {
+                self.require_tab(&tab)?;
+                if locate {
+                    let folders = self.s.group_of(tab.as_str()).map(|group| {
+                        std::iter::once(group.id.clone())
+                            .chain(groups::ancestors(&self.s.groups, group.id.as_str()))
+                            .collect::<Vec<_>>()
+                    });
+                    for folder in folders.into_iter().flatten() {
+                        if self.s.groups[&folder].collapsed {
+                            self.group_mut(&folder).unwrap().collapsed = false;
+                        }
+                    }
+                }
+                self.switch_to_with_reveal(&tab, locate);
+                Ok(())
+            }
             Action::SelectTabAt { window, index } => self.select_at(&window, index),
             Action::CycleTab { window, delta } => self.cycle(&window, delta),
             Action::CloseTabBranch {
@@ -597,7 +615,16 @@ impl<'a> Tx<'a> {
                     .s
                     .tree_branch_tabs(&tab, descendants_only)
                     .ok_or(ActionError::Invalid("the tab no longer has a branch"))?;
-                self.close_tabs(&tabs, false);
+                self.close_branch_tabs(&tab, &tabs, false, &[]);
+                Ok(())
+            }
+            Action::CloseBranchTabs {
+                root,
+                tabs,
+                last_closes_window,
+                original_tree,
+            } => {
+                self.close_branch_tabs(&root, &tabs, last_closes_window, &original_tree);
                 Ok(())
             }
             Action::CloseTabs {
@@ -786,7 +813,7 @@ impl<'a> Tx<'a> {
                 let tabs = if pinned {
                     tabs
                 } else {
-                    self.with_tab_branches(&tabs)
+                    self.s.with_tab_branches(&tabs)
                 };
                 self.create_group_as(&tabs, &name, pinned).map(|_| ())
             }
@@ -794,10 +821,16 @@ impl<'a> Tx<'a> {
             Action::AddToGroup { group, tabs } => self.add_to_group(group, tabs),
             Action::DropIntoGroup { group, tabs } => self.drop_into_group(group, tabs),
             Action::RemoveFromGroups { tabs } => self.remove_from_groups(tabs),
+            Action::RemoveSelectedFromGroups { tabs } => self.remove_selected_from_groups(tabs),
             Action::Ungroup { group } => self.ungroup(group),
             Action::CloseGroup { group } => self.close_group(&group),
             Action::DeleteGroup { group } => self.delete_group(&group),
             Action::DuplicateGroup { group } => self.duplicate_group(&group).map(|_| ()),
+            Action::CreateEmptyGroup {
+                window,
+                parent,
+                name,
+            } => self.create_empty_group(&window, parent.as_ref(), &name),
             Action::NewNestedGroup { parent } => self.new_nested_group(&parent).map(|_| ()),
             Action::MoveGroupToWindow { group, window } => {
                 self.move_group_to_window(&group, &window)
@@ -823,6 +856,11 @@ impl<'a> Tx<'a> {
             Action::ReverseSplit { split } => self.reverse_split(split),
             Action::FocusPane { window, delta } => self.focus_pane(&window, delta),
             Action::MovePane { tab, direction } => self.move_pane(&tab, direction),
+            Action::MoveGroupBeside {
+                group,
+                target,
+                after,
+            } => self.move_group_beside(&group, &target, after),
             Action::MoveGroup {
                 group,
                 before,
@@ -1066,7 +1104,7 @@ impl BrowserState {
         }
         tx.window_restore = Some(WindowRestore::Session);
         tx.settle_pins(&empty, &HashSet::new());
-        tx.normalize_tab_trees(&empty, false);
+        tx.normalize_tab_trees(&empty, false, None);
         match tx.s.settings.on_launch() {
             OnLaunch::KeepTabsUnloaded => tx.show_fresh_tabs_at_load(),
             OnLaunch::KeepWindowsAndTabs | OnLaunch::StartFresh => tx.activate_shown_at_load(),
@@ -1088,20 +1126,22 @@ impl BrowserState {
         let mut tx = Tx::new(&mut next, now, ids);
         let (window, blank) = tx.open_torn_off_window(&tabs, frame)?;
         let out = std::mem::take(&mut tx.out);
-        let (opened, out) = next.settled_with(self, now, ids, Some(out), &HashSet::new(), None);
+        let (opened, out) =
+            next.settled_with(self, now, ids, Some(out), &HashSet::new(), None, None);
         let mut next = opened.clone();
         let mut tx = Tx::new(&mut next, now, ids);
         tx.out = out;
         tx.move_torn_off(&tabs, &window, &blank)?;
         let out = std::mem::take(&mut tx.out);
-        Ok(next.settled_with(&opened, now, ids, Some(out), &HashSet::new(), None))
+        Ok(next.settled_with(&opened, now, ids, Some(out), &HashSet::new(), None, None))
     }
 
     pub fn settled_after(self, prev: &BrowserState, now: Millis, ids: &IdGen) -> BrowserState {
-        self.settled_with(prev, now, ids, None, &HashSet::new(), None)
+        self.settled_with(prev, now, ids, None, &HashSet::new(), None, None)
             .0
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn settled_with(
         mut self,
         prev: &BrowserState,
@@ -1110,6 +1150,7 @@ impl BrowserState {
         before: Option<Outcome>,
         moved: &HashSet<TabId>,
         restore: Option<WindowRestore>,
+        hidden_active: Option<&TabId>,
     ) -> (BrowserState, Outcome) {
         let mut tx = Tx::new(&mut self, now, ids);
         let tracked = before.is_some();
@@ -1134,7 +1175,7 @@ impl BrowserState {
         let out = self.finish_settling(prev, now, out, false);
         let mut tx = Tx::new(&mut self, now, ids);
         tx.out = out;
-        tx.normalize_tab_trees(prev, tracked);
+        tx.normalize_tab_trees(prev, tracked, hidden_active);
         let out = tx.out;
         crate::closed::fingerprint_fresh_clears(&mut self, prev);
         (self, out)

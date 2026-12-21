@@ -232,15 +232,12 @@ impl AppCoordinator {
                     return ran;
                 }
                 let tab = need_tab()?;
-                let tabs = state.tab_close_targets(vec![tab]);
+                let tabs = state.tab_close_targets(vec![tab.clone()]);
                 let leaves_empty = state.leaves_empty_window_after_closing(&tabs);
                 if leaves_empty {
                     ardia_telemetry::counts::count("close_tab_menu_kept_window");
                 }
-                act(Action::CloseTabs {
-                    tabs,
-                    last_closes_window: !leaves_empty,
-                })
+                act(state.single_tab_close(tab, !leaves_empty))
             }
             BridgeCommand::App(Command::CloseAllTabs) => {
                 let window = need_window()?;
