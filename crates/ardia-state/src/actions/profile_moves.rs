@@ -156,6 +156,15 @@ impl Tx<'_> {
                 .filter_map(|id| self.s.groups.get(id).cloned()),
         );
         let members: HashSet<&TabId> = g.tab_ids.iter().collect();
+        let source_order: Vec<TabId> = self
+            .s
+            .windows
+            .get(&window)
+            .into_iter()
+            .flat_map(|w| &w.tab_ids)
+            .filter(|id| members.contains(id))
+            .cloned()
+            .collect();
         let kept_splits: Vec<Arc<SplitView>> = self
             .s
             .splits
@@ -164,7 +173,7 @@ impl Tx<'_> {
             .cloned()
             .collect();
         let mut arrivals = Arrivals::new();
-        for id in &g.tab_ids {
+        for id in &source_order {
             self.move_tab_into_profile(id, profile, None, &mut arrivals);
         }
         let arrived = |s: &BrowserState, id: &TabId| {
@@ -214,14 +223,9 @@ impl Tx<'_> {
         }
         self.set_groups(groups::nest_groups(&next));
         if let Some(w) = self.s.windows.get(&window).cloned() {
-            let order: Vec<TabId> = g
-                .tab_ids
-                .iter()
-                .filter(|t| w.tab_ids.contains(t))
-                .cloned()
-                .collect();
-            let placed: HashSet<&TabId> = order.iter().collect();
-            let mut queue = order.iter();
+            let placed: HashSet<&TabId> =
+                w.tab_ids.iter().filter(|t| members.contains(t)).collect();
+            let mut queue = source_order.iter().filter(|t| placed.contains(t));
             let tab_ids: Vec<TabId> = w
                 .tab_ids
                 .iter()
@@ -245,8 +249,7 @@ impl Tx<'_> {
             }
             self.out.group = Some(root.clone());
         }
-        let last = g
-            .tab_ids
+        let last = source_order
             .iter()
             .rev()
             .find(|t| {
