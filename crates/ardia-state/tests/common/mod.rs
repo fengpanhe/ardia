@@ -404,7 +404,10 @@ pub fn check_invariants(state: &BrowserState) {
         }
     }
     for (id, group) in state.groups.iter() {
-        assert!(!group.tab_ids.is_empty(), "group {id} is empty");
+        assert!(
+            !group.tab_ids.is_empty() || group.keeps_empty(),
+            "unnamed group {id} is empty"
+        );
         let depth = ardia_state::groups::depth(&state.groups, id.as_str());
         assert!(
             depth <= ardia_state::groups::MAX_GROUP_DEPTH,

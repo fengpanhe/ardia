@@ -1,3 +1,4 @@
+use std::rc::Rc;
 use std::sync::Arc;
 
 use ardia_state::groups::{self, TabGroup};
@@ -84,9 +85,23 @@ pub struct Sections {
     pub structural_generation: u64,
     pub(super) strip: std::sync::OnceLock<Arc<super::tab_strip::StripRows>>,
     pub profile: Option<ardia_state::ProfileId>,
+    pub(super) tree: Option<Rc<ardia_state::tab_tree::TreeIndex>>,
+    pub(super) tree_lines: Rc<HashMap<TabId, super::tree_lines::TreeLines>>,
+    visible_unpinned: Option<Vec<Entry>>,
 }
 
 impl Sections {
+    pub(super) fn visible_unpinned_len(&self) -> usize {
+        self.visible_unpinned
+            .as_ref()
+            .unwrap_or(&self.unpinned)
+            .len()
+    }
+
+    pub(super) fn visible_unpinned(&self, index: usize) -> &Entry {
+        &self.visible_unpinned.as_ref().unwrap_or(&self.unpinned)[index]
+    }
+
     pub fn ordered_tabs(&self) -> Vec<TabId> {
         self.ordered_with(&[])
     }
@@ -260,18 +275,104 @@ pub(super) fn is_open_tab(state: &BrowserState, tab: &Tab) -> bool {
     !tab.live.peek && !state.hidden_empty_card(tab)
 }
 
+fn visible_tree_entries(entries: &[Entry], tree: &ardia_state::tab_tree::TreeIndex) -> Vec<Entry> {
+    entries
+        .iter()
+        .filter_map(|entry| match entry {
+            Entry::Tab { tab, .. } if tree.row(&tab.id).is_some_and(|row| !row.visible) => None,
+            Entry::Group {
+                group,
+                depth,
+                count,
+                children,
+            } => Some(Entry::Group {
+                group: Arc::clone(group),
+                depth: *depth,
+                count: *count,
+                children: visible_tree_entries(children, tree),
+            }),
+            _ => Some(entry.clone()),
+        })
+        .collect()
+}
+
+fn insert_empty_groups(
+    entries: &mut Vec<Entry>,
+    groups: &HashMap<Option<GroupId>, Vec<Arc<TabGroup>>>,
+    positions: &HashMap<&TabId, usize>,
+    parent: Option<GroupId>,
+    depth: usize,
+) {
+    let empty = groups.get(&parent);
+    if let Some(groups) = empty {
+        entries.extend(groups.iter().map(|group| Entry::Group {
+            group: Arc::clone(group),
+            depth,
+            count: 0,
+            children: Vec::new(),
+        }));
+        entries.sort_by_key(|entry| match entry {
+            Entry::Group { group, .. } if group.tab_ids.is_empty() => {
+                (group.empty_position.unwrap_or(usize::MAX), false)
+            }
+            _ => (
+                entry
+                    .tab_ids()
+                    .first()
+                    .and_then(|id| positions.get(id).copied())
+                    .unwrap_or(usize::MAX),
+                true,
+            ),
+        });
+    }
+    for entry in entries {
+        if let Entry::Group {
+            group, children, ..
+        } = entry
+        {
+            insert_empty_groups(
+                children,
+                groups,
+                positions,
+                Some(group.id.clone()),
+                depth + 1,
+            );
+        }
+    }
+}
+
 fn build_sections(
     state: &BrowserState,
     window: &str,
     profile: Option<&ardia_state::ProfileId>,
 ) -> Sections {
     let tabs = state.view_tabs(window, profile);
+    let tree = state
+        .window(window)
+        .filter(|w| w.kind.shows_sidebar() && state.settings.tree_tabs)
+        .map(|w| {
+            Rc::new(ardia_state::tab_tree::TreeIndex::new(
+                state,
+                &w.id,
+                profile.unwrap_or(&w.profile_id),
+            ))
+        });
     let pinned_members = groups::pinned_group_members(&state.groups);
     let mut tiles = Vec::new();
     let mut pinned = Vec::new();
     let mut live_folder_tabs = Vec::new();
     let mut unpinned = Vec::new();
-    for tab in tabs.into_iter().filter(|t| is_open_tab(state, t)).cloned() {
+    for tab in tabs
+        .into_iter()
+        .filter(|t| {
+            is_open_tab(state, t)
+                || tree
+                    .as_ref()
+                    .and_then(|tree| tree.row(&t.id))
+                    .is_some_and(|row| row.descendants > 0)
+        })
+        .cloned()
+    {
         match &tab.pin {
             Some(pin) if pin.is_tile() => tiles.push(tab),
             Some(_) => pinned.push(tab),
@@ -280,10 +381,50 @@ fn build_sections(
             None => unpinned.push(tab),
         }
     }
+    let mut pinned = build(state, &pinned);
+    let mut unpinned = build(state, &unpinned);
+    if let Some(w) = state.window(window) {
+        let profile = profile.unwrap_or(&w.profile_id);
+        let mut pinned_empty = HashMap::<_, Vec<_>>::new();
+        let mut unpinned_empty = HashMap::<_, Vec<_>>::new();
+        for group in state
+            .groups
+            .values()
+            .filter(|g| g.window_id == w.id && &g.profile_id == profile && g.tab_ids.is_empty())
+        {
+            let lane = if group.pinned {
+                &mut pinned_empty
+            } else {
+                &mut unpinned_empty
+            };
+            lane.entry(group.parent_id.clone())
+                .or_default()
+                .push(Arc::clone(group));
+        }
+        if !pinned_empty.is_empty() || !unpinned_empty.is_empty() {
+            let positions = w
+                .tab_ids
+                .iter()
+                .enumerate()
+                .map(|(at, id)| (id, at))
+                .collect();
+            insert_empty_groups(&mut pinned, &pinned_empty, &positions, None, 0);
+            insert_empty_groups(&mut unpinned, &unpinned_empty, &positions, None, 0);
+        }
+    }
+    let visible_unpinned = tree
+        .as_ref()
+        .filter(|tree| tree.rows.iter().any(|row| !row.visible))
+        .map(|tree| visible_tree_entries(&unpinned, tree));
     Sections {
-        pinned: build(state, &pinned),
+        pinned,
         live_folder_tabs,
-        unpinned: build(state, &unpinned),
+        unpinned,
+        tree_lines: Rc::new(tree.as_ref().map_or_else(HashMap::new, |tree| {
+            super::tree_lines::project(tree, state.settings.tree_tab_indent)
+        })),
+        tree,
+        visible_unpinned,
         tiles,
         generation: 0,
         structural_generation: 0,
@@ -338,6 +479,12 @@ pub(super) struct FoldedRows<'a> {
 
 impl<'a> FoldedRows<'a> {
     pub(super) fn new(state: &BrowserState, window: &str, group: &'a TabGroup) -> Self {
+        if state.settings.tree_tabs && !group.pinned {
+            return Self {
+                active: None,
+                shown: &[],
+            };
+        }
         Self {
             active: page_active(state, window, group),
             shown: group.shown_tab_ids.as_deref().unwrap_or_default(),
@@ -354,6 +501,9 @@ impl<'a> FoldedRows<'a> {
     }
 
     pub(super) fn summary(&self, children: &[Entry]) -> (usize, bool) {
+        if self.active.is_none() && self.shown.is_empty() {
+            return (0, false);
+        }
         let mut count = 0;
         let mut extra = false;
         for child in children {

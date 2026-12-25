@@ -61,6 +61,7 @@ pub struct Row {
     pub kind: RowKind,
     pub title: String,
     pub url: String,
+    pub path: String,
     pub favicon: Option<String>,
     pub icon: Option<String>,
 }
@@ -92,6 +93,30 @@ fn snapshot_title(title: &str, custom: Option<&str>, url: &str) -> String {
                 url.to_owned()
             }
         })
+}
+
+fn tab_path(state: &BrowserState, tab: &Tab) -> String {
+    let mut parts = Vec::new();
+    if let Some(folder) = state.group_of(tab.id.as_str()) {
+        let folders = ardia_state::groups::ancestors(&state.groups, folder.id.as_str());
+        let label = |g: &ardia_state::groups::TabGroup| super::group_list::state_label(state, g);
+        parts.extend(folders.iter().rev().map(|id| label(&state.groups[id])));
+        parts.push(label(folder));
+    }
+    if state.settings.tree_tabs {
+        let mut at = tab.tree.parent_id.as_ref();
+        let mut parents = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        while let Some(id) = at.filter(|id| seen.insert(*id)) {
+            let Some(parent) = state.tab(id.as_str()) else {
+                break;
+            };
+            parents.push(parent.display_title());
+            at = parent.tree.parent_id.as_ref();
+        }
+        parts.extend(parents.into_iter().rev());
+    }
+    parts.join(" / ")
 }
 
 pub fn candidates(state: &BrowserState, window: &str) -> (Vec<Row>, Vec<Row>) {
@@ -131,26 +156,56 @@ pub fn candidates(state: &BrowserState, window: &str) -> (Vec<Row>, Vec<Row>) {
             },
             title: t.display_title(),
             url: t.url.clone(),
+            path: tab_path(state, t),
             favicon: t.favicon.clone(),
             icon: t.custom_icon.clone(),
         })
         .collect();
+    let mut batches = std::collections::HashSet::new();
     let mut closed: Vec<(Millis, Row)> = state
         .closed
         .tabs
         .iter()
         .filter(|c| c.tab.profile_id == profile)
-        .map(|c| {
+        .filter(|c| c.branch_batch().is_none_or(|batch| batches.insert(batch)))
+        .map(|first| {
+            let (c, detail) = if let Some(batch) = first.branch_batch() {
+                let members: Vec<_> = state
+                    .closed
+                    .tabs
+                    .iter()
+                    .filter(|c| {
+                        c.branch_batch() == Some(batch)
+                            && c.window_id == first.window_id
+                            && c.tab.profile_id == profile
+                    })
+                    .collect();
+                let root = members
+                    .iter()
+                    .copied()
+                    .find(|c| c.tab_id == first.branch_root)
+                    .unwrap_or(first);
+                let detail = match members.len() {
+                    1 => crate::i18n::tr("Branch · 1 tab").to_owned(),
+                    n => {
+                        crate::i18n::tr("Branch · {count} tabs").replace("{count}", &n.to_string())
+                    }
+                };
+                (root, detail)
+            } else {
+                (first, String::new())
+            };
             (
                 c.closed_at,
                 Row {
                     kind: RowKind::Closed {
                         id: c.id.clone(),
-                        detail: String::new(),
+                        detail,
                         group: None,
                     },
                     title: snapshot_title(&c.tab.title, c.tab.custom_title.as_deref(), &c.tab.url),
                     url: c.tab.url.clone(),
+                    path: String::new(),
                     favicon: c.tab.favicon.clone(),
                     icon: c.tab.custom_icon.clone(),
                 },
@@ -173,6 +228,7 @@ pub fn candidates(state: &BrowserState, window: &str) -> (Vec<Row>, Vec<Row>) {
                 },
                 title: g.group.name.clone(),
                 url: first.map(|t| t.url.clone()).unwrap_or_default(),
+                path: String::new(),
                 favicon: first.and_then(|t| t.favicon.clone()),
                 icon: g.group.icon.clone(),
             },
@@ -186,6 +242,7 @@ fn row_score(query: &str, row: &Row) -> f64 {
     fuzzy_score(query, &row.title)
         .max(fuzzy_score(query, &host_of(&row.url)) * 0.9)
         .max(fuzzy_score(query, &row.url) * 0.6)
+        .max(fuzzy_score(query, &row.path) * 0.7)
 }
 
 pub fn rank(query: &str, rows: Vec<Row>) -> Vec<Row> {
@@ -612,9 +669,28 @@ pub fn close(window: &str) {
     virtual_list::forget(&list_key(window));
 }
 
+pub(crate) fn reveal_sidebar_tab(
+    window: &mut Window,
+    id: WindowId,
+    profile: ardia_state::ProfileId,
+    tab: TabId,
+) {
+    window.on_next_frame(move |window, _| {
+        window.on_next_frame(move |window, _| {
+            let scroll = super::scroll_edge::handle(&format!("{id}:{profile}"));
+            super::selected_pill::reveal(&scroll, id.as_str(), &tab);
+            window.refresh();
+        });
+    });
+    window.refresh();
+}
+
 fn chosen_msg(row: &Row, window: &WindowId) -> Msg {
     match &row.kind {
-        RowKind::Tab { id, .. } => Msg::SwitchToTab(id.clone()),
+        RowKind::Tab { id, .. } => Msg::SelectSearchTab {
+            tab: id.clone(),
+            locate: false,
+        },
         RowKind::Closed { id, .. } => Msg::Store(Action::RestoreClosed {
             id: id.clone(),
             window: Some(window.clone()),
@@ -830,7 +906,23 @@ fn result_row(c: &Chrome, row: &Row, index: usize, selected: bool) -> AnyElement
     let msg = chosen_msg(row, &c.window.id);
     let emit = c.emit.clone();
     let click_key = key.clone();
-    let url = (!row.url.is_empty()).then(|| format!("— {}", display_url(&row.url)));
+    let secondary = match (row.path.is_empty(), row.url.is_empty()) {
+        (true, true) => None,
+        (true, false) => Some(format!("— {}", display_url(&row.url))),
+        (false, true) => Some(row.path.clone()),
+        (false, false) => Some(format!("{} — {}", row.path, display_url(&row.url))),
+    };
+    let locate = match &row.kind {
+        RowKind::Tab { id, .. } => c.state.tab(id.as_str()).and_then(|t| {
+            (c.state.tab_layout(t.window_id.as_str()) == ardia_state::model::TabLayout::Sidebar
+                && c.state
+                    .window(t.window_id.as_str())
+                    .is_some_and(|w| w.kind.shows_sidebar())
+                && !t.is_pinned())
+            .then(|| (id.clone(), c.emit.clone()))
+        }),
+        RowKind::Closed { .. } => None,
+    };
     let pick = select(key, index);
     crate::primitives::list::ListRow::new(SharedString::from(format!("search-row:{index}")), &p)
         .label(row.title.clone())
@@ -861,7 +953,7 @@ fn result_row(c: &Chrome, row: &Row, index: usize, selected: bool) -> AnyElement
                         .flex()
                         .child(fade_label(row.title.clone(), p.text, title_size())),
                 )
-                .when_some(url, |this, url| {
+                .when_some(secondary, |this, label| {
                     this.child(
                         div()
                             .flex_grow(2.0)
@@ -870,7 +962,7 @@ fn result_row(c: &Chrome, row: &Row, index: usize, selected: bool) -> AnyElement
                             .ml(px(URL_GAP))
                             .h(px(19.0))
                             .flex()
-                            .child(fade_label(url, p.text_secondary, title_size())),
+                            .child(fade_label(label, p.text_secondary, title_size())),
                     )
                 }),
         )
@@ -881,6 +973,33 @@ fn result_row(c: &Chrome, row: &Row, index: usize, selected: bool) -> AnyElement
                     .text_size(px(crate::primitives::tokens::type_size::small()))
                     .text_color(p.text_tertiary)
                     .child(SharedString::from(detail)),
+            )
+        })
+        .when_some(locate, |this, (tab, emit)| {
+            let key = c.window.id.clone();
+            this.child(
+                div()
+                    .id(SharedString::from(format!("search-locate:{index}")))
+                    .flex_none()
+                    .px(px(space::M))
+                    .text_size(px(crate::primitives::tokens::type_size::small()))
+                    .text_color(p.text_secondary)
+                    .cursor_pointer()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(move |_, window, cx| {
+                        cx.stop_propagation();
+                        close(key.as_str());
+                        emit.send(
+                            Msg::SelectSearchTab {
+                                tab: tab.clone(),
+                                locate: true,
+                            },
+                            window,
+                            cx,
+                        );
+                        window.refresh();
+                    })
+                    .child(crate::i18n::tr("Locate in Tree")),
             )
         })
         .when(matches!(row.kind, RowKind::Closed { .. }), |this| {
@@ -1034,6 +1153,7 @@ mod tests {
             },
             title: title.to_owned(),
             url: url.to_owned(),
+            path: String::new(),
             favicon: None,
             icon: None,
         }

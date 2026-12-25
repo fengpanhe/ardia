@@ -257,6 +257,7 @@ pub struct Bridge {
     pub path_pickers: crate::path_picker::PathPickers,
     pub windows: crate::maps::MirroredBiMap<WindowId, EngineWindowId>,
     pub tabs: crate::maps::MirroredBiMap<TabId, EngineTabId>,
+    pub(crate) tree_tab_order: HashMap<(EngineWindowId, EngineProfileId), Vec<EngineTabId>>,
     pub tab_bindings: HashMap<TabId, TabBinding>,
     pub(crate) tab_runtime: HashMap<TabId, TabRuntime>,
     pub(crate) pending_openings:

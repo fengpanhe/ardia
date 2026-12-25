@@ -316,7 +316,7 @@ impl Tx<'_> {
             tabs: regular
                 .iter()
                 .map(|t| ClosedWindowTab {
-                    snapshot: t.snapshot(),
+                    snapshot: t.recovery_snapshot(),
                     active: active.contains(&t.id),
                     tab_id: Some(t.history_key()),
                 })

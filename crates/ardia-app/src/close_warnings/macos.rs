@@ -17,8 +17,10 @@ impl AppCoordinator {
         ask: &WarningAsk,
         answer: oneshot::Sender<WarningAnswer>,
     ) {
-        let mut alert = Alert::confirm(&warning.title, &warning.message, &warning.confirm, CANCEL)
-            .suppression(warning.suppression);
+        let mut alert = Alert::confirm(&warning.title, &warning.message, &warning.confirm, CANCEL);
+        if !warning.suppression.is_empty() {
+            alert = alert.suppression(warning.suppression);
+        }
         if let Some(tag) = dismissable_as {
             alert = alert.dismissable_as(tag);
         }

@@ -28,6 +28,9 @@ pub struct DotAim {
 }
 
 pub fn carries_profile(s: &ActiveDrag) -> bool {
+    if s.carries_tree() {
+        return false;
+    }
     s.grip.lift.is_lifted() && s.kind != DragKind::Group && !drag::drags_split(s)
 }
 

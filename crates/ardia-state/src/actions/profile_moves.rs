@@ -24,7 +24,7 @@ impl Tx<'_> {
         if let Some(last) = &last {
             self.out.tab = Some(last.clone());
             if !background {
-                self.switch_to(last);
+                self.switch_to(&self.visible_profile_arrival(last));
             }
         }
         Ok(())
@@ -84,7 +84,14 @@ impl Tx<'_> {
                     .and_then(|a| w.tab_ids.iter().position(|t| t == a))
                     .map(|i| i + 1)
             })
-            .unwrap_or_else(|| self.arrival_index(&w, profile));
+            .unwrap_or_else(|| {
+                let at = self.arrival_index(&w, profile);
+                if self.s.settings.tree_tabs && section.1 == 2 {
+                    crate::tab_tree::TreeIndex::new(self.s, &window.id, profile).root_insertion(at)
+                } else {
+                    at
+                }
+            });
         let mut moved = (*tab).clone();
         moved.move_to_profile(profile.clone());
         moved.page = if tab.page.has_page() && !tab.url.is_empty() {
@@ -149,6 +156,15 @@ impl Tx<'_> {
                 .filter_map(|id| self.s.groups.get(id).cloned()),
         );
         let members: HashSet<&TabId> = g.tab_ids.iter().collect();
+        let source_order: Vec<TabId> = self
+            .s
+            .windows
+            .get(&window)
+            .into_iter()
+            .flat_map(|w| &w.tab_ids)
+            .filter(|id| members.contains(id))
+            .cloned()
+            .collect();
         let kept_splits: Vec<Arc<SplitView>> = self
             .s
             .splits
@@ -157,7 +173,7 @@ impl Tx<'_> {
             .cloned()
             .collect();
         let mut arrivals = Arrivals::new();
-        for id in &g.tab_ids {
+        for id in &source_order {
             self.move_tab_into_profile(id, profile, None, &mut arrivals);
         }
         let arrived = |s: &BrowserState, id: &TabId| {
@@ -207,14 +223,9 @@ impl Tx<'_> {
         }
         self.set_groups(groups::nest_groups(&next));
         if let Some(w) = self.s.windows.get(&window).cloned() {
-            let order: Vec<TabId> = g
-                .tab_ids
-                .iter()
-                .filter(|t| w.tab_ids.contains(t))
-                .cloned()
-                .collect();
-            let placed: HashSet<&TabId> = order.iter().collect();
-            let mut queue = order.iter();
+            let placed: HashSet<&TabId> =
+                w.tab_ids.iter().filter(|t| members.contains(t)).collect();
+            let mut queue = source_order.iter().filter(|t| placed.contains(t));
             let tab_ids: Vec<TabId> = w
                 .tab_ids
                 .iter()
@@ -238,8 +249,7 @@ impl Tx<'_> {
             }
             self.out.group = Some(root.clone());
         }
-        let last = g
-            .tab_ids
+        let last = source_order
             .iter()
             .rev()
             .find(|t| {
@@ -250,7 +260,7 @@ impl Tx<'_> {
             })
             .cloned();
         if let Some(last) = last.filter(|_| !background) {
-            self.switch_to(&last);
+            self.switch_to(&self.visible_profile_arrival(&last));
         }
         Ok(())
     }
@@ -442,8 +452,24 @@ impl Tx<'_> {
         }
         if let Some(last) = in_profile.last() {
             self.out.tab = Some(last.clone());
-            self.activate_in_place(last);
+            self.activate_in_place(&self.visible_profile_arrival(last));
         }
         Ok(())
+    }
+
+    fn visible_profile_arrival(&self, id: &TabId) -> TabId {
+        if self.s.settings.tree_tabs
+            && let Some(tree) = self.s.tab_tree(id)
+            && let Some(mut row) = tree.row(id)
+        {
+            while !row.visible {
+                let Some(parent) = row.parent.as_ref().and_then(|id| tree.row(id)) else {
+                    break;
+                };
+                row = parent;
+            }
+            return row.id.clone();
+        }
+        id.clone()
     }
 }

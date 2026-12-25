@@ -266,7 +266,7 @@ fn match_site_color_picks_the_group_colour_nearest_its_page(cx: &mut TestAppCont
 }
 
 #[gpui::test]
-fn the_sidebar_and_profile_menus_match_the_old_ones(cx: &mut TestAppContext) {
+fn the_sidebar_offers_empty_folders_and_profile_management(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     remove_default_containers(&browser, cx);
     let state = browser.state();
@@ -279,7 +279,7 @@ fn the_sidebar_and_profile_menus_match_the_old_ones(cx: &mut TestAppContext) {
             "New Tab in Split View",
             "Reopen Closed Tab",
             "-",
-            "New Group",
+            "New Folder…",
             "New Live Folder",
             "Sort Tabs",
             "-",
@@ -289,6 +289,10 @@ fn the_sidebar_and_profile_menus_match_the_old_ones(cx: &mut TestAppContext) {
             "Close All Tabs",
         ]
     );
+    assert!(matches!(
+        find(&sidebar, &["New Folder…"]),
+        Some(MenuEntry::Item(item)) if matches!(item.msgs.as_slice(), [Msg::NewEmptyGroup(None)])
+    ));
     let layout = submenu_titles(&sidebar, &["Browser Layout"]);
     assert_eq!(
         layout[..3],

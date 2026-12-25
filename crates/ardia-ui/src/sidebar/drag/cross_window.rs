@@ -31,7 +31,7 @@ fn note_cross_move(
     win: &mut Window,
     cx: &mut App,
 ) {
-    if split_row_id(&event.drag(cx).tab).is_some() {
+    if split_row_id(&event.drag(cx).tab).is_some() || is_tree_drag(&event.drag(cx).tab) {
         return;
     }
     if cx.compositor_name() == crate::window::WAYLAND_COMPOSITOR {
@@ -85,6 +85,10 @@ fn land_cross(
     win: &mut Window,
     cx: &mut App,
 ) {
+    if with_drag(window.as_str(), |state| state.carries_tree()) {
+        strip_drag::cancel_cross(window);
+        return;
+    }
     let Some(release) = strip_drag::release(window, &store.snapshot().focus_order) else {
         return;
     };

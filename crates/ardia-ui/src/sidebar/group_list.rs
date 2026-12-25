@@ -17,6 +17,7 @@ use crate::scale::{px, snap_to_device};
 use crate::sidebar::motion_clock;
 use ardia_state::group_names::{Member, group_label};
 use ardia_state::groups::{self, GroupColor, TabGroup};
+use ardia_state::tabs::Tab;
 use ardia_state::{Action, GroupId, GroupPatch, TabId};
 use ardia_theme::RgbaColor;
 use ardia_theme::layout::sidebar;
@@ -45,7 +46,7 @@ use crate::sidebar::list_motion;
 use crate::sidebar::model::{
     Entry, FoldedRows, entry_height, folded_height, head_gap, members_pad_bottom,
 };
-use crate::sidebar::tab_row::{row_id, row_key, split_row, tab_row};
+use crate::sidebar::tab_row::{row_id, row_key, split_row};
 use crate::window::chrome::{Chrome, TabDrag};
 use motion::group_ui;
 
@@ -194,13 +195,17 @@ pub fn close_control(c: &Chrome, group: &TabGroup) -> Option<CloseControl> {
 }
 
 pub fn label_of(c: &Chrome, group: &TabGroup) -> String {
+    state_label(c.state, group)
+}
+
+pub(super) fn state_label(state: &ardia_state::BrowserState, group: &TabGroup) -> String {
     if !group.name.is_empty() {
         return group.name.clone();
     }
     let members: Vec<Member> = group
         .tab_ids
         .iter()
-        .filter_map(|id| c.state.tab(id.as_str()))
+        .filter_map(|id| state.tab(id.as_str()))
         .map(|t| Member {
             url: &t.url,
             title: &t.title,
@@ -505,7 +510,18 @@ fn header(c: &Chrome, group: &Arc<TabGroup>, state: HeaderState) -> AnyElement {
         .tab_ids
         .first()
         .and_then(|id| c.state.tab(id.as_str()))
-        .cloned();
+        .cloned()
+        .or_else(|| {
+            group.tab_ids.is_empty().then(|| {
+                Arc::new(Tab::new(
+                    crate::sidebar::drag_motion::group_row_key(&group.id),
+                    group.window_id.clone(),
+                    group.profile_id.clone(),
+                    "",
+                    0,
+                ))
+            })
+        });
     let drag_source = lead.filter(|_| !renaming).map(|lead| {
         (
             crate::sidebar::tab_row::drag_payload(c, &lead),
@@ -585,6 +601,8 @@ fn header(c: &Chrome, group: &Arc<TabGroup>, state: HeaderState) -> AnyElement {
         })
         .on_drag_move({
             let key = c.window.id.as_str().to_owned();
+            let regular_drop_target =
+                !group.pinned && (c.state.settings.tree_tabs || group.tab_ids.is_empty());
             let group = group.id.clone();
             let groups_now = std::sync::Arc::clone(&c.state.groups);
             let current =
@@ -612,7 +630,7 @@ fn header(c: &Chrome, group: &Arc<TabGroup>, state: HeaderState) -> AnyElement {
                 };
                 let height = f32::from(bounds.size.height);
                 let top = f32::from(bounds.origin.y);
-                let over = (collapsed || dragged_group.is_some())
+                let over = (collapsed || dragged_group.is_some() || regular_drop_target)
                     && nests
                     && crate::sidebar::drag::dragged_folder(&key).is_none()
                     && !crate::sidebar::drag::over_top_apps(&key)
@@ -639,6 +657,7 @@ fn header(c: &Chrome, group: &Arc<TabGroup>, state: HeaderState) -> AnyElement {
             let key = c.window.id.as_str().to_owned();
             move |drag: &TabDrag, window, cx| {
                 if !drops.current
+                    || crate::sidebar::drag::is_tree_drag(drag.dragged())
                     || crate::sidebar::drag::snapshot_into(&key).as_ref() != Some(&group)
                 {
                     drops.drop(drag, window, cx);
@@ -965,11 +984,19 @@ fn entry_at(
             let live = crate::sidebar::tab_row::row_in_motion(c, &tab.id);
             let tab = Arc::clone(tab);
             let wraps = chrome_slots::revision(SlotId::SidebarTabRow);
+            let branch = c.sections.tree.as_ref().and_then(|tree| tree.row(&tab.id));
+            let indent = branch.map_or(0, |row| {
+                super::tree_lines::indent(row.depth, c.state.settings.tree_tab_indent)
+            });
+            let descendants = branch.map_or(0, |row| row.descendants);
+            let lines = c.sections.tree_lines.get(&tab.id).copied();
+            let structure = (indent as u64).rotate_left(8) ^ descendants as u64;
             crate::window::parts::sidebar_part(
                 c,
                 row_key("row", tab.id.as_str()),
                 crate::window::parts::tab_deps([&tab])
                     ^ wraps.rotate_left(29)
+                    ^ structure.rotate_left(43)
                     ^ crate::window::active_switch::row_bits(c, [&tab.id]).rotate_left(47),
                 live || resizing,
                 move |c| {
@@ -977,7 +1004,15 @@ fn entry_at(
                         SlotId::SidebarTabRow,
                         c.window.id.as_str(),
                         Some(tab.id.as_str()),
-                        || tab_row(c, &tab, 0),
+                        || {
+                            crate::sidebar::tab_row::tree_tab_row(
+                                c,
+                                &tab,
+                                indent as f32,
+                                descendants,
+                                lines,
+                            )
+                        },
                     )
                 },
             )

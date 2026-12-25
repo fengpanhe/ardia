@@ -7,6 +7,7 @@ use crate::{ProfileId, TabId, WindowId};
 impl Tab {
     pub fn eq_ignoring_last_active(&self, other: &Tab) -> bool {
         let Tab {
+            tree,
             id,
             window_id,
             profile_id,
@@ -44,6 +45,7 @@ impl Tab {
             && *window_id == other.window_id
             && *profile_id == other.profile_id
             && *profile_generation == other.profile_generation
+            && *tree == other.tree
             && *url == other.url
             && *opening_link == other.opening_link
             && *title == other.title

@@ -70,6 +70,8 @@ fn launch_stamped(doc: &Value, state: &ardia_state::state::BrowserState) -> Valu
         settings
             .entry("tabStripMode")
             .or_insert_with(|| json!("classic"));
+        settings.entry("treeTabs").or_insert_with(|| json!(false));
+        settings.entry("treeTabIndent").or_insert_with(|| json!(16));
     }
     retire_unchosen_defaults(&mut out);
     let stamp = |row: &mut Value| {

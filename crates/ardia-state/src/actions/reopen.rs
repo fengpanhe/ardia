@@ -59,6 +59,15 @@ impl Tx<'_> {
             .map(|s| (**s).clone())
             .collect();
         let order_before = w.tab_ids.clone();
+        let trees = w
+            .tab_ids
+            .iter()
+            .filter_map(|id| {
+                let tab = self.s.tabs.get(id)?;
+                (tab.profile_id == w.profile_id && tab.tree != Default::default())
+                    .then(|| (id.clone(), tab.tree.clone()))
+            })
+            .collect();
         let selected = active.filter(|a| gone.contains(a));
         if refill
             && !w.tab_ids.iter().any(|t| {
@@ -79,6 +88,7 @@ impl Tx<'_> {
             closed_entry_ids: entries.iter().map(|e| e.id.clone()).collect(),
             entries,
             tab_order: order_before,
+            trees,
             groups: groups_before,
             splits: splits_before,
             selected,
@@ -116,6 +126,12 @@ impl Tx<'_> {
         closed
             .tabs
             .retain(|c| !snapshot.closed_entry_ids.contains(&c.id));
+        let old_ids: HashSet<_> = snapshot
+            .entries
+            .iter()
+            .filter_map(|entry| entry.tab_id.clone())
+            .collect();
+        let mut remapped = HashMap::new();
         let mut restored = Vec::new();
         for entry in &snapshot.entries {
             let original = entry
@@ -158,6 +174,9 @@ impl Tx<'_> {
                 Some(original) => self.rename_tab_id(&new, original),
                 None => new,
             };
+            if let Some(original) = &entry.tab_id {
+                remapped.insert(original.clone(), id.clone());
+            }
             restored.push(id);
         }
         let back: HashSet<TabId> = restored
@@ -234,14 +253,42 @@ impl Tx<'_> {
                     .insert(split.id.clone(), Arc::new(split.clone()));
             }
         }
+        let mapped = |old: &TabId| {
+            remapped
+                .get(old)
+                .cloned()
+                .or_else(|| (!old_ids.contains(old)).then(|| old.clone()))
+        };
+        for (old, tree) in &snapshot.trees {
+            if let Some(id) = mapped(old)
+                && self
+                    .s
+                    .tabs
+                    .get(&id)
+                    .is_some_and(|t| t.window_id == *window && t.profile_id == snapshot.profile_id)
+            {
+                let mut tree = tree.clone();
+                tree.parent_id = tree.parent_id.as_ref().and_then(mapped);
+                if self.s.tabs[&id].tree != tree {
+                    self.tab_mut(&id).unwrap().tree = tree;
+                }
+            }
+        }
+        let order: HashMap<_, _> = snapshot
+            .tab_order
+            .iter()
+            .enumerate()
+            .filter_map(|(index, id)| Some((mapped(id)?, index)))
+            .collect();
         if let Some(w) = self.window_mut(window) {
-            let order = &snapshot.tab_order;
             w.tab_ids
-                .sort_by_key(|t| order.iter().position(|o| o == t).unwrap_or(usize::MAX));
+                .sort_by_key(|id| order.get(id).copied().unwrap_or(usize::MAX));
         }
         self.reorder_window(window);
         if let Some(selected) = snapshot
             .selected
+            .as_ref()
+            .and_then(mapped)
             .filter(|s| self.s.tabs.get(s).is_some_and(|t| t.window_id == *window))
         {
             self.activate(&selected);
@@ -265,6 +312,23 @@ impl Tx<'_> {
                 *active = to.clone();
             }
         }
+        let children: Vec<_> = self
+            .s
+            .windows
+            .get(&tab.window_id)
+            .into_iter()
+            .flat_map(|w| &w.tab_ids)
+            .filter(|id| {
+                self.s
+                    .tabs
+                    .get(*id)
+                    .is_some_and(|t| t.tree.parent_id.as_ref() == Some(from))
+            })
+            .cloned()
+            .collect();
+        for child in children {
+            self.tab_mut(&child).unwrap().tree.parent_id = Some(to.clone());
+        }
         self.note_tab(&to, Topics::TABS, false);
         to
     }
@@ -273,6 +337,15 @@ impl Tx<'_> {
         &mut self,
         entry: &ClosedTab,
         requested: Option<&WindowId>,
+    ) -> Result<TabId, ActionError> {
+        self.restore_tab_inner(entry, requested, false)
+    }
+
+    fn restore_tab_inner(
+        &mut self,
+        entry: &ClosedTab,
+        requested: Option<&WindowId>,
+        branch: bool,
     ) -> Result<TabId, ActionError> {
         let sync_key = self.free_sync_key_of_cleaned(entry);
         self.closed_mut().remove(entry.id.as_str());
@@ -383,10 +456,20 @@ impl Tx<'_> {
         if !profile_ok {
             snapshot.profile_id = self.s.windows[&window].profile_id.clone();
         }
+        if window != entry.window_id || !profile_ok {
+            snapshot.tree = Default::default();
+        }
+        if branch {
+            snapshot.tree = Default::default();
+        } else {
+            snapshot.tree.collapsed = false;
+        }
         let id = self.new_tab(
             &window,
             NewTab {
                 index,
+                background: branch,
+                tree_intent: TreeIntent::PreserveRestore,
                 ..NewTab::restoring(snapshot)
             },
         )?;
@@ -449,7 +532,9 @@ impl Tx<'_> {
             }
             self.reorder_window(&window);
         }
-        self.activate(&id);
+        if !branch {
+            self.activate(&id);
+        }
         self.reopened_into_emptied(&id);
         Ok(id)
     }
@@ -551,19 +636,32 @@ impl Tx<'_> {
         w.profiles_left_at = entry.window.profiles_left_at.clone();
         w.emptied_profiles = entry.window.emptied_profiles.clone();
         let mut made = Vec::with_capacity(entry.tabs.len());
+        let restored_ids: Vec<_> = entry.tabs.iter().map(|_| self.ids.tab()).collect();
+        let remapped: HashMap<_, _> = entry
+            .tabs
+            .iter()
+            .zip(&restored_ids)
+            .filter_map(|(closed, id)| Some((closed.tab_id.as_ref()?, id)))
+            .collect();
         let tabs = Arc::make_mut(&mut self.s.tabs);
-        for closed in &entry.tabs {
+        for (closed, restored_id) in entry.tabs.iter().zip(&restored_ids) {
             let snapshot = TabSnapshot {
                 profile_id: profile_ok(&closed.snapshot.profile_id),
                 ..closed.snapshot.clone()
             };
             let mut tab = Tab::new(
-                self.ids.tab(),
+                restored_id.clone(),
                 id.clone(),
                 snapshot.profile_id.clone(),
                 "",
                 self.now,
             );
+            tab.tree = snapshot.tree.clone();
+            tab.tree.parent_id = tab
+                .tree
+                .parent_id
+                .as_ref()
+                .and_then(|p| remapped.get(p).map(|id| (*id).clone()));
             tab.apply_snapshot(snapshot, self.now);
             tab.page = TabPage {
                 wake: closed
@@ -685,6 +783,86 @@ impl Tx<'_> {
         Ok(id)
     }
 
+    fn restore_recent_tab(
+        &mut self,
+        entry: &ClosedTab,
+        requested: Option<&WindowId>,
+    ) -> Result<Reopened, ActionError> {
+        let Some(batch) = entry.branch_batch() else {
+            let tab = self.restore_tab(entry, requested)?;
+            self.out
+                .reopened_tabs
+                .extend(entry.tab_id.clone().map(|old| (old, tab.clone())));
+            return Ok(Reopened::Tab(tab));
+        };
+        let closed = Arc::clone(&self.s.closed);
+        let mut entries: Vec<_> = closed
+            .tabs
+            .iter()
+            .filter(|tab| {
+                tab.branch_batch() == Some(batch)
+                    && tab.window_id == entry.window_id
+                    && tab.tab.profile_id == entry.tab.profile_id
+            })
+            .collect();
+        entries.sort_by_key(|tab| tab.index);
+        let mut restored = Vec::with_capacity(entries.len());
+        let mut remapped = HashMap::new();
+        let mut destination = requested.cloned();
+        for saved in entries {
+            let tab = self.restore_tab_inner(saved, destination.as_ref(), true)?;
+            destination = Some(self.s.tabs[&tab].window_id.clone());
+            if let Some(old) = &saved.tab_id {
+                remapped.insert(old.clone(), tab.clone());
+                self.out.reopened_tabs.push((old.clone(), tab.clone()));
+            }
+            restored.push((saved, tab));
+        }
+        for (saved, tab) in &restored {
+            let parent = saved
+                .tab
+                .tree
+                .parent_id
+                .as_ref()
+                .and_then(|old| {
+                    remapped
+                        .get(old)
+                        .or_else(|| self.s.tabs.contains_key(old).then_some(old))
+                })
+                .cloned();
+            let listed = self.tab_mut(tab).unwrap();
+            listed.tree.parent_id = parent;
+            listed.tree.collapsed = saved.tab.tree.collapsed;
+        }
+        for survivor in restored
+            .iter()
+            .flat_map(|(saved, _)| &saved.branch_children)
+        {
+            let Some(parent) = remapped.get(&survivor.previous_parent) else {
+                continue;
+            };
+            if self.s.tabs.get(&survivor.tab).is_some_and(|tab| {
+                tab.window_id == self.s.tabs[parent].window_id
+                    && tab.profile_id == self.s.tabs[parent].profile_id
+                    && tab.tree.parent_id == survivor.promoted_parent
+            }) {
+                self.tab_mut(&survivor.tab).unwrap().tree.parent_id = Some(parent.clone());
+            }
+        }
+        let root = entry
+            .branch_root
+            .as_ref()
+            .and_then(|id| remapped.get(id))
+            .or_else(|| restored.first().map(|(_, id)| id))
+            .cloned()
+            .ok_or(ActionError::Invalid("nothing was closed in that branch"))?;
+        self.activate(&root);
+        Ok(Reopened::Branch {
+            root,
+            tabs: restored.into_iter().map(|(_, id)| id).collect(),
+        })
+    }
+
     pub(super) fn restore_entry(
         &mut self,
         id: &EntryId,
@@ -715,7 +893,7 @@ impl Tx<'_> {
             .chain(closed.cleaned_tabs.iter())
             .find(|c| c.id == *id)
         {
-            self.restore_tab(entry, requested)?;
+            self.restore_recent_tab(entry, requested)?;
         } else if let Some(entry) = closed.windows.iter().find(|c| c.id == *id) {
             self.restore_window(entry, WindowRestore::History)?;
         } else if let Some(entry) = closed
@@ -741,13 +919,7 @@ impl Tx<'_> {
             .ok_or(ActionError::Invalid("nothing was closed recently"))?;
         let closed = Arc::clone(&self.s.closed);
         let reopened = match closed.newest(|e| e.id() == &id) {
-            Some(ClosedEntry::Tab(entry)) => {
-                let tab = self.restore_tab(entry, window)?;
-                self.out
-                    .reopened_tabs
-                    .extend(entry.tab_id.clone().map(|old| (old, tab.clone())));
-                Reopened::Tab(tab)
-            }
+            Some(ClosedEntry::Tab(entry)) => self.restore_recent_tab(entry, window)?,
             Some(ClosedEntry::Window(entry)) => {
                 Reopened::Window(self.restore_window(entry, WindowRestore::History)?)
             }

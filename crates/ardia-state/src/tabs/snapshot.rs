@@ -3,6 +3,12 @@ use super::*;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TabSnapshot {
+    #[serde(
+        default,
+        skip_serializing_if = "TreeMeta::is_default",
+        deserialize_with = "json::lenient"
+    )]
+    pub tree: TreeMeta,
     #[serde(deserialize_with = "url_from_disk")]
     pub url: String,
     #[serde(
@@ -93,6 +99,7 @@ impl Tab {
 
     pub fn snapshot(&self) -> TabSnapshot {
         TabSnapshot {
+            tree: TreeMeta::default(),
             url: self.saved_url().to_owned(),
             opening_link: self.opening_link,
             title: self.title.clone(),
@@ -111,6 +118,13 @@ impl Tab {
             container_id: self.container_id.clone(),
             last_active_at: Some(self.last_active_at),
             extra: Fields::new(),
+        }
+    }
+
+    pub(crate) fn recovery_snapshot(&self) -> TabSnapshot {
+        TabSnapshot {
+            tree: self.tree.clone(),
+            ..self.live_snapshot()
         }
     }
 

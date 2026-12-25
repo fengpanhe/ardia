@@ -103,7 +103,7 @@ impl AppCoordinator {
             Action::SetCommandBar { window, state } if state.open => self.close_popup(window),
             _ => {}
         }
-        if let Action::ActivateTab { tab } = &action
+        if let Action::ActivateTab { tab } | Action::ActivateSearchTab { tab, .. } = &action
             && self.hands_off_pin(tab, None)
         {
             return Ok(Outcome::default());
@@ -184,11 +184,13 @@ impl AppCoordinator {
         let blank_tab =
             matches!(&action, Action::NewTab { tab, .. } if tab.url.is_none() && !tab.background);
         let click = match &action {
-            Action::ActivateTab { tab } => self.store.read(|state| {
-                let target = state.tab(tab.as_str())?;
-                let from = state.active_tab(target.window_id.as_str())?;
-                Some((Arc::clone(from), self.clock_now()))
-            }),
+            Action::ActivateTab { tab } | Action::ActivateSearchTab { tab, .. } => {
+                self.store.read(|state| {
+                    let target = state.tab(tab.as_str())?;
+                    let from = state.active_tab(target.window_id.as_str())?;
+                    Some((Arc::clone(from), self.clock_now()))
+                })
+            }
             _ => None,
         };
         let outcome = self.dispatch_to_store(action)?;
@@ -373,7 +375,9 @@ impl AppCoordinator {
                 profile: Some(profile),
                 ..
             } => Some(profile.clone()),
-            Action::ActivateTab { tab } | Action::Navigate { tab, .. } => self
+            Action::ActivateTab { tab }
+            | Action::ActivateSearchTab { tab, .. }
+            | Action::Navigate { tab, .. } => self
                 .store
                 .snapshot()
                 .tab(tab.as_str())

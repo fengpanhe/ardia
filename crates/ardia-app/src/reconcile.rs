@@ -365,6 +365,7 @@ impl AppCoordinator {
         self.place_adopted_extension_tabs();
         let state = self.shown_state();
         self.sync_extension_windows(&state, &engine);
+        self.apply_tree_tab_order(&state, engine.as_ref());
         self.apply_auto_pip_for(&state, &engine);
         self.apply_video_upscaling(state.settings.video_upscaling, &engine);
         self.apply_adaptive_dark(&state, &engine);
@@ -2887,6 +2888,86 @@ impl AppCoordinator {
             Ok(None) => log::debug!("the engine didn't copy {source}'s history"),
             Err(problem) => log::warn!("{source} couldn't be copied: {problem}"),
         }
+    }
+
+    fn apply_tree_tab_order(&self, state: &BrowserState, engine: &dyn BrowserEngine) {
+        if !state.settings.tree_tabs {
+            self.bridge.lock().tree_tab_order.clear();
+            return;
+        }
+        if !matches!(self.backend(), EngineBackend::Mac | EngineBackend::Mock) {
+            return;
+        }
+        let desired = {
+            let bridge = self.bridge.lock();
+            let mut desired: HashMap<_, Vec<_>> = HashMap::new();
+            for window in state.windows.values().filter(|w| w.kind.shows_sidebar()) {
+                let Some(&host) = bridge.windows.by_left(&window.id) else {
+                    continue;
+                };
+                for id in &window.tab_ids {
+                    let Some(listed) = state.tabs.get(id) else {
+                        continue;
+                    };
+                    let Some((&tab, profile)) = bridge.tabs.by_left(id).zip(
+                        bridge
+                            .tab_bindings
+                            .get(id)
+                            .filter(|bound| bound.window == window.id)
+                            .and_then(|bound| bound.engine_profile()),
+                    ) else {
+                        continue;
+                    };
+                    desired
+                        .entry((host, profile))
+                        .or_default()
+                        .push((tab, listed.is_pinned()));
+                }
+            }
+            desired
+        };
+        let mut applied = std::mem::take(&mut self.bridge.lock().tree_tab_order);
+        applied.retain(|key, _| desired.contains_key(key));
+        for ((host, profile), mut order) in desired {
+            order.sort_by_key(|(_, pinned)| !pinned);
+            let ids: Vec<_> = order.iter().map(|&(id, _)| id).collect();
+            if applied.get(&(host, profile)) == Some(&ids) {
+                continue;
+            }
+            let Ok(mut actual) = engine.tabs_for_profile(host, profile) else {
+                continue;
+            };
+            let listed: HashSet<_> = ids.iter().copied().collect();
+            let count = actual.iter().filter(|id| listed.contains(id)).count();
+            if count != order.len() {
+                continue;
+            }
+            let mut cursor = 0;
+            let completed = order.into_iter().all(|(desired, pinned)| {
+                let Some(offset) = actual[cursor..].iter().position(|id| listed.contains(id))
+                else {
+                    return false;
+                };
+                let at = cursor + offset;
+                cursor = at + 1;
+                if actual[at] == desired {
+                    return true;
+                }
+                let Some(offset) = actual[cursor..].iter().position(|id| *id == desired) else {
+                    return false;
+                };
+                if engine.place_tab(host, desired, at as i32, pinned).is_err() {
+                    return false;
+                }
+                actual.remove(cursor + offset);
+                actual.insert(at, desired);
+                true
+            });
+            if completed {
+                applied.insert((host, profile), ids);
+            }
+        }
+        self.bridge.lock().tree_tab_order = applied;
     }
 
     fn apply_tab_settings(&self, state: &BrowserState, engine: &Arc<dyn BrowserEngine>) {

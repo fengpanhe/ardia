@@ -92,6 +92,12 @@ pub struct TabGroup {
     #[serde(default, deserialize_with = "json::lenient")]
     pub pinned: bool,
     pub tab_ids: Vec<TabId>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "json::lenient"
+    )]
+    pub empty_position: Option<usize>,
     #[serde(default, deserialize_with = "json::millis")]
     pub created_at: Millis,
     #[serde(
@@ -147,6 +153,7 @@ impl TabGroup {
             collapsed: false,
             pinned: false,
             tab_ids,
+            empty_position: None,
             created_at: now,
             auto_ungroup: false,
             pinned_opener_id: None,
@@ -169,6 +176,30 @@ impl TabGroup {
             && json::own_id(fields.get("windowId"))
             && json::own_id(fields.get("profileId"))
             && json::string_list(fields.get("tabIds"))
+    }
+
+    pub(crate) fn has_folder_name(&self) -> bool {
+        !self.name.trim().is_empty() && !self.auto_ungroup && self.chromium_group_id().is_none()
+    }
+
+    pub fn keeps_empty(&self) -> bool {
+        self.empty_position.is_some() && self.has_folder_name()
+    }
+
+    pub(crate) fn empty_slot(&self, groups: &Groups, order: &[TabId]) -> usize {
+        let position = self.empty_position.unwrap_or(order.len()).min(order.len());
+        for parent in ancestors(groups, self.id.as_str())
+            .iter()
+            .filter_map(|id| groups.get(id))
+        {
+            if let Some((first, last)) = parent.tab_ids.first().zip(parent.tab_ids.last())
+                && let Some(start) = order.iter().position(|tab| tab == first)
+                && let Some(end) = order.iter().rposition(|tab| tab == last)
+            {
+                return position.clamp(start.min(end), end + 1);
+            }
+        }
+        position
     }
 
     pub fn dissolves_when_alone(&self) -> bool {
@@ -681,7 +712,7 @@ pub fn leave_groups_keeping(
             .collect();
         if tab_ids.len() == group.tab_ids.len() {
             next.insert(id.clone(), Arc::clone(group));
-        } else if tab_ids.len() > usize::from(group.dissolves_when_alone()) {
+        } else if group.keeps_empty() || tab_ids.len() > usize::from(group.dissolves_when_alone()) {
             let mut kept = (**group).clone();
             kept.tab_ids = tab_ids;
             next.insert(id.clone(), Arc::new(kept));
@@ -775,7 +806,7 @@ pub fn nest_groups(groups: &Groups) -> Groups {
     }
     let emptied: Vec<GroupId> = next
         .values()
-        .filter(|g| g.tab_ids.is_empty())
+        .filter(|g| g.tab_ids.is_empty() && !g.keeps_empty())
         .map(|g| g.id.clone())
         .collect();
     if emptied.is_empty() {
@@ -814,19 +845,34 @@ pub fn synced_group_order(
         .collect();
     let mut next: Option<Groups> = None;
     for (id, group) in groups {
-        if &group.window_id != window || group_tabs_ordered(&group.tab_ids, &at) {
+        if &group.window_id != window {
             continue;
         }
-        let members: HashSet<&TabId> = group.tab_ids.iter().collect();
-        let tab_ids: Vec<TabId> = tab_order
-            .iter()
-            .filter(|t| members.contains(t))
-            .cloned()
-            .collect();
-        if tab_ids != group.tab_ids {
+        let tab_ids = (!group_tabs_ordered(&group.tab_ids, &at)).then(|| {
+            let members: HashSet<&TabId> = group.tab_ids.iter().collect();
+            tab_order
+                .iter()
+                .filter(|t| members.contains(t))
+                .cloned()
+                .collect::<Vec<_>>()
+        });
+        let position = group
+            .keeps_empty()
+            .then(|| {
+                tab_ids
+                    .as_ref()
+                    .unwrap_or(&group.tab_ids)
+                    .first()
+                    .and_then(|id| at.get(id).copied())
+            })
+            .flatten()
+            .or(group.empty_position);
+        if tab_ids.is_some() || position != group.empty_position {
             let out = next.get_or_insert_with(|| groups.clone());
-            if let Some(target) = out.get_mut(id) {
-                Arc::make_mut(target).tab_ids = tab_ids;
+            let target = Arc::make_mut(out.get_mut(id).unwrap());
+            target.empty_position = position;
+            if let Some(tab_ids) = tab_ids {
+                target.tab_ids = tab_ids;
             }
         }
     }

@@ -51,6 +51,73 @@ impl Tx<'_> {
         Ok(())
     }
 
+    pub(super) fn move_group_beside(
+        &mut self,
+        group: &GroupId,
+        target: &GroupId,
+        after: bool,
+    ) -> Result<(), ActionError> {
+        let source = self
+            .s
+            .groups
+            .get(group)
+            .cloned()
+            .ok_or_else(|| ActionError::NoGroup(group.to_string()))?;
+        let dest = self
+            .s
+            .groups
+            .get(target)
+            .cloned()
+            .ok_or_else(|| ActionError::NoGroup(target.to_string()))?;
+        if group == target
+            || source.window_id != dest.window_id
+            || source.profile_id != dest.profile_id
+        {
+            return Err(ActionError::Invalid(
+                "the folders must share a window and profile",
+            ));
+        }
+        let w = self.require_window(&source.window_id)?;
+        let position = if dest.tab_ids.is_empty() {
+            dest.empty_slot(&self.s.groups, &w.tab_ids)
+        } else {
+            let edge = if after {
+                dest.tab_ids.last()
+            } else {
+                dest.tab_ids.first()
+            };
+            w.tab_ids
+                .iter()
+                .position(|id| Some(id) == edge)
+                .map_or(w.tab_ids.len(), |at| at + usize::from(after))
+        };
+        let before = w.tab_ids[position..]
+            .iter()
+            .find(|id| !source.tab_ids.contains(id));
+        self.move_group(group, before, dest.pinned, dest.parent_id.as_ref())?;
+        if source.tab_ids.is_empty() {
+            self.group_mut(group).unwrap().empty_position = Some(position);
+            if dest.tab_ids.is_empty() {
+                let groups = Arc::make_mut(&mut self.s.groups);
+                let (from, to) = (
+                    groups.get_index_of(group).unwrap(),
+                    groups.get_index_of(target).unwrap(),
+                );
+                let to = to - usize::from(from < to) + usize::from(after);
+                groups.move_index(from, to);
+            }
+        } else if dest.tab_ids.is_empty() {
+            let order = &self.s.windows[&source.window_id].tab_ids;
+            if let Some(moved) = self.s.groups.get(group).map(|group| &group.tab_ids)
+                && let Some(at) = order.iter().position(|id| Some(id) == moved.first())
+            {
+                self.group_mut(target).unwrap().empty_position =
+                    Some(at + if after { 0 } else { moved.len() });
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn move_group_here(
         &mut self,
         group: &GroupId,
@@ -73,6 +140,18 @@ impl Tx<'_> {
             return Err(ActionError::Invalid("incognito groups can't be pinned"));
         }
         let moving: HashSet<TabId> = g.tab_ids.iter().cloned().collect();
+        let before = before.and_then(|anchor| {
+            if pinned || !self.s.settings.tree_tabs {
+                return Some(anchor);
+            }
+            let tree = crate::tab_tree::TreeIndex::new(self.s, &g.window_id, &g.profile_id);
+            let Some(row) = tree.row(anchor).filter(|row| row.depth > 0) else {
+                return Some(anchor);
+            };
+            window.tab_ids[tree.root_insertion(row.position)..]
+                .iter()
+                .find(|id| !moving.contains(*id))
+        });
         self.sidebar_moves.extend(g.tab_ids.iter().cloned());
         let staying: HashSet<GroupId> = parent_group
             .as_ref()
@@ -95,7 +174,10 @@ impl Tx<'_> {
         let emptied: Vec<GroupId> = ancestors
             .into_iter()
             .filter(|a| !staying.contains(a))
-            .filter(|a| next.get(a).is_some_and(|group| group.tab_ids.is_empty()))
+            .filter(|a| {
+                next.get(a)
+                    .is_some_and(|group| group.tab_ids.is_empty() && !group.keeps_empty())
+            })
             .collect();
         for ancestor in emptied {
             next.shift_remove(&ancestor);
@@ -112,7 +194,7 @@ impl Tx<'_> {
             Arc::make_mut(mg).parent_id = parent_group.as_ref().map(|p| p.id.clone());
         }
         groups::reparent(&mut next, &was);
-        let next = groups::nest_groups(&next);
+        let mut next = groups::nest_groups(&next);
         let rest: Vec<TabId> = window
             .tab_ids
             .iter()
@@ -147,12 +229,7 @@ impl Tx<'_> {
                     .iter()
                     .position(|t| t == *last)
                     .map_or(rest.len(), |i| i + 1),
-                None => window
-                    .tab_ids
-                    .iter()
-                    .position(|t| Some(t) == g.tab_ids.first())
-                    .unwrap_or(rest.len())
-                    .min(rest.len()),
+                None => p.empty_position.unwrap_or(rest.len()).min(rest.len()),
             }
         } else if pinned {
             let pinned_group: HashSet<TabId> = next
@@ -169,6 +246,20 @@ impl Tx<'_> {
         } else {
             rest.len()
         };
+        let start = g
+            .tab_ids
+            .first()
+            .and_then(|tab| window.tab_ids.iter().position(|id| id == tab))
+            .unwrap_or_else(|| g.empty_slot(&was, &window.tab_ids));
+        for id in moved_ids {
+            if let Some(group) = next.get_mut(&id).filter(|g| g.tab_ids.is_empty()) {
+                let offset = group
+                    .empty_slot(&was, &window.tab_ids)
+                    .saturating_sub(start)
+                    .min(moving.len());
+                Arc::make_mut(group).empty_position = Some(at + offset);
+            }
+        }
         let mut order = rest;
         order.splice(at..at, g.tab_ids.iter().cloned());
         self.set_groups(next);

@@ -1721,7 +1721,7 @@ fn amount_slider(
     view: &SettingsWindowView,
     row: &Row,
     id: &'static str,
-    fraction: f32,
+    (fraction, steps): (f32, Option<u32>),
     label: String,
     reset: Option<Msg>,
     change: impl Fn(f32) -> Msg + 'static,
@@ -1743,6 +1743,7 @@ fn amount_slider(
             crate::primitives::controls::slider_well(id).child(
                 Slider::new(SharedString::from(format!("slider:{id}")), fraction, &p)
                     .contained()
+                    .when_some(steps, Slider::steps)
                     .keyboard(title_of(view, row), label.clone())
                     .on_change(move |fraction, window, cx| emit.send(change(fraction), window, cx)),
             ),
@@ -1862,7 +1863,7 @@ fn page_frame(view: &SettingsWindowView, row: &Row) -> AnyElement {
         view,
         row,
         "pageFrame",
-        (shown / max) as f32,
+        ((shown / max) as f32, None),
         label,
         None,
         move |fraction| {
@@ -1897,7 +1898,7 @@ fn glass_tint(view: &SettingsWindowView, row: &Row) -> AnyElement {
         view,
         row,
         "glassTint",
-        shown as f32,
+        (shown as f32, None),
         label,
         None,
         |fraction| {
@@ -1925,7 +1926,7 @@ fn tab_corners(view: &SettingsWindowView, row: &Row) -> AnyElement {
         view,
         row,
         "tabCornerRadius",
-        (value / TAB_CORNERS_MAX).clamp(0.0, 1.0) as f32,
+        ((value / TAB_CORNERS_MAX).clamp(0.0, 1.0) as f32, None),
         format!("{value:.0} pt"),
         reset,
         |fraction| {
@@ -3009,7 +3010,7 @@ fn custom_control(view: &SettingsWindowView, row: &'static Row, which: Custom) -
                 view,
                 row,
                 key,
-                (f32::from(value) - min) / range,
+                ((f32::from(value) - min) / range, None),
                 format!("{value}%"),
                 None,
                 move |fraction| set(key, (min + fraction * range).round() as u8),
@@ -3127,6 +3128,23 @@ fn custom_control(view: &SettingsWindowView, row: &'static Row, which: Custom) -
         }
         Custom::InterfaceSize => interface_size(view),
         Custom::SidebarTextSize => sidebar_text_size(view, row),
+        Custom::TreeTabIndent => {
+            use ardia_state::settings::TREE_TAB_INDENT_MAX;
+            let indent = settings.tree_tab_indent;
+            let max = f32::from(TREE_TAB_INDENT_MAX);
+            amount_slider(
+                view,
+                row,
+                "treeTabIndent",
+                (
+                    f32::from(indent) / max,
+                    Some(u32::from(TREE_TAB_INDENT_MAX)),
+                ),
+                format!("{indent} px"),
+                None,
+                move |fraction| set("treeTabIndent", (fraction * max).round() as u8),
+            )
+        }
         Custom::DefaultPageZoom => {
             let current = settings.page_zoom_percent().to_string();
             let options = DEFAULT_PAGE_ZOOM_STOPS

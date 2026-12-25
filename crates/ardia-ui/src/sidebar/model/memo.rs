@@ -13,6 +13,8 @@ struct SectionsMemo {
     groups: Arc<ardia_state::groups::Groups>,
     splits: Arc<ardia_state::state::SplitMap>,
     hides_empty_cards: bool,
+    tree_tabs: bool,
+    tree_indent: u8,
     sections: Rc<Sections>,
 }
 
@@ -78,6 +80,8 @@ pub fn shared_sections_for(
                 groups: Arc::clone(&state.groups),
                 splits: Arc::clone(&state.splits),
                 hides_empty_cards: state.new_tab_opens_bar(),
+                tree_tabs: state.settings.tree_tabs,
+                tree_indent: state.settings.tree_tab_indent,
                 sections: Rc::clone(&sections),
             },
         );
@@ -112,6 +116,8 @@ impl SectionsMemo {
             && Arc::ptr_eq(&self.groups, &state.groups)
             && Arc::ptr_eq(&self.splits, &state.splits)
             && self.hides_empty_cards == state.new_tab_opens_bar()
+            && self.tree_tabs == state.settings.tree_tabs
+            && self.tree_indent == state.settings.tree_tab_indent
             && self.refresh_tabs(state, shows)
     }
 
@@ -132,7 +138,8 @@ impl SectionsMemo {
                 return false;
             }
             if &new.profile_id == shows {
-                if new.live.peek != old.live.peek
+                if (self.tree_tabs && new.tree != old.tree)
+                    || new.live.peek != old.live.peek
                     || state.hidden_empty_card(new) != state.hidden_empty_card(old)
                     || new.live_item.is_some() != old.live_item.is_some()
                 {
@@ -155,6 +162,9 @@ impl SectionsMemo {
             }
             refresh_entries(state, &mut sections.pinned);
             refresh_entries(state, &mut sections.unpinned);
+            if let Some(entries) = &mut sections.visible_unpinned {
+                refresh_entries(state, entries);
+            }
         }
         self.tabs = Arc::clone(&state.tabs);
         true

@@ -773,6 +773,9 @@ fn press_handlers_in(
         })
     })
     .on_drop(move |drag: &TabDrag, window, cx| {
+        if crate::sidebar::drag::is_tree_drag(&drag.tab) {
+            return;
+        }
         if dock_commit(&dock_key, &drop_emit, window, cx) {
             return;
         }
@@ -1124,6 +1127,9 @@ fn send_strip_drop(
     window: &mut gpui::Window,
     cx: &mut gpui::App,
 ) {
+    if crate::sidebar::drag::is_tree_drag(tab) {
+        return;
+    }
     match drop {
         StripDrop::Onto { before, group } => emit.send(
             Msg::DropTab {

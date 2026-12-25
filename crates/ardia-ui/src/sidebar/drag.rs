@@ -466,6 +466,7 @@ pub struct ActiveDrag {
     pub kind: DragKind,
     pub subject: DragSubject,
     pub moving: Rc<Vec<TabId>>,
+    tree: Option<Rc<ardia_state::tab_tree::TreeIndex>>,
     serial: u64,
     pub grip: Grip,
     pub profiles: DragProfiles,
@@ -802,6 +803,14 @@ pub fn with_drag<R: Default>(window: &str, f: impl FnOnce(&mut ActiveDrag) -> R)
     })
 }
 
+pub(crate) fn is_tree_drag(tab: &TabId) -> bool {
+    DRAGS.with_borrow(|drags| {
+        drags.values().any(|state| {
+        matches!(&state.phase, DragState::Active(drag) if drag.carries_tree() && &drag.tab == tab)
+    })
+    })
+}
+
 pub fn active(c: &Chrome) -> bool {
     with_drag(c.window.id.as_str(), |_| true)
 }
@@ -855,7 +864,14 @@ pub fn into_group_band(top: f32, height: f32, y: f32, held: f32) -> bool {
 }
 
 pub fn snapshot_into(window: &str) -> Option<ardia_state::GroupId> {
-    with_drag(window, |s| s.aim.into.clone())
+    with_drag(window, |s| {
+        if s.carries_tree()
+            && let Some(DropSpot::Group(key)) = &s.aim.spot
+        {
+            return folded_group_id(key).map(GroupId::new);
+        }
+        s.aim.into.clone()
+    })
 }
 
 pub fn over_top_apps(window: &str) -> bool {
@@ -909,6 +925,9 @@ pub fn header_shown_shift(window: &str, group: &GroupId) -> f32 {
 }
 
 pub fn note_into(window: &str, group: Option<ardia_state::GroupId>) -> bool {
+    if with_drag(window, |state| state.carries_tree()) {
+        return false;
+    }
     let changed = with_drag(window, |s| {
         if s.aim.into == group {
             return false;
@@ -998,7 +1017,20 @@ pub fn begin(
     with_window(window, |s| s.phase.start(drag));
 }
 
+pub(super) fn carry_tree(window: &str, tree: &Rc<ardia_state::tab_tree::TreeIndex>) {
+    with_drag(window, |state| {
+        if let Some(branch) = tree.branch(&state.tab) {
+            state.moving = Rc::new(branch.iter().map(|row| row.id.clone()).collect());
+            state.tree = Some(tree.clone());
+        }
+    });
+}
+
 impl ActiveDrag {
+    pub(super) fn carries_tree(&self) -> bool {
+        self.tree.is_some()
+    }
+
     #[cfg(test)]
     pub(crate) fn for_test(tab: TabId, kind: DragKind, drops: &DropContext) -> Self {
         Self::new(
@@ -1021,6 +1053,7 @@ impl ActiveDrag {
     ) -> Self {
         Self {
             moving: Rc::new(drops.moving_with(&tab)),
+            tree: None,
             tab,
             kind,
             profiles: DragProfiles::new(drops.profile.clone()),
@@ -1493,8 +1526,9 @@ pub fn retarget(window: &str, win: &mut Window, cx: &mut App) -> bool {
                 let slop = f32::from(crate::scale::px(drag_motion::AWAY_SLOP));
                 x > left + width + slop || x < left - slop
             });
-        let into = s.aim.into.is_some();
-        let over_tiles = !away
+        let into = s.tree.is_none() && s.aim.into.is_some();
+        let over_tiles = s.tree.is_none()
+            && !away
             && !into
             && crate::sidebar::pinned_shown()
             && s.kind != DragKind::Group
@@ -1514,6 +1548,16 @@ pub fn retarget(window: &str, win: &mut Window, cx: &mut App) -> bool {
             s.aim.rest = None;
             s.aim.spot = None;
             s.aim.gap = None;
+        } else if s.carries_tree() {
+            s.aim.rest = None;
+            let (spot, gap) = tree_aim(s, point(x, y), m);
+            if let Some(DropSpot::Group(target)) = &spot
+                && folded_group_id(target).is_none()
+            {
+                armed = Some((target.clone(), SplitHalf::Left));
+            }
+            s.aim.spot = spot;
+            s.aim.gap = gap;
         } else if over_tiles {
             s.aim.rest = None;
             s.aim.gap = None;
@@ -1695,7 +1739,7 @@ pub fn retarget(window: &str, win: &mut Window, cx: &mut App) -> bool {
             .get_or_insert_with(|| drag_motion::Slide::resting(0.0, drag_motion::ROOM_OMEGA))
             .aim(pin_gap_to, now);
         let full = |target: &TabId| s.lanes.splits.get(target).is_some_and(SplitRow::full);
-        let groups = s.preview_group();
+        let groups = s.carries_tree() || s.preview_group();
         let previewed = armed.as_ref().filter(|(t, _)| !groups && !full(t));
         aim_preview(&mut s.aim.preview, previewed.map(|(t, h)| (t, *h)), now);
         let grouped = armed.as_ref().filter(|_| groups);
@@ -1719,6 +1763,107 @@ pub fn retarget(window: &str, win: &mut Window, cx: &mut App) -> bool {
         drag_motion::retarget_later(window, after, win, cx);
     }
     changed
+}
+
+fn tree_aim(
+    state: &ActiveDrag,
+    pointer: Point<f32>,
+    metrics: Metrics,
+) -> (Option<DropSpot>, Option<DropSpot>) {
+    let tree = state.tree.as_ref().unwrap();
+    let source = tree.row(&state.tab).unwrap();
+    if !state.profiles.at_home() || state.list_top.is_some_and(|top| pointer.y < top) {
+        return (None, None);
+    }
+    let frames = &state.aim.frames;
+    let top = |frame: &RowFrame| {
+        drag_motion::shown_top(
+            frame,
+            frames,
+            state.aim.source.as_ref(),
+            state.aim.gap.as_ref(),
+            metrics,
+        )
+    };
+    let available = |id: &TabId| {
+        tree.row(id)
+            .is_some_and(|row| source.can_drop_on(row) && row.visible)
+            && !state.moving.contains(id)
+    };
+    if let Some(gap) = state.aim.gap.as_ref()
+        && let Some(slot) =
+            drag_motion::slot_of(frames, state.aim.source.as_ref(), Some(gap), metrics)
+        && pointer.y >= slot.y
+        && pointer.y < slot.y + metrics.pitch
+    {
+        return (state.aim.spot.clone(), Some(gap.clone()));
+    }
+    let frame = frames.iter().find(|f| {
+        let start = top(f);
+        pointer.x >= f.left
+            && pointer.x <= f.left + f.width
+            && pointer.y >= start - (metrics.pitch - metrics.height) / 2.0
+            && pointer.y < start + (metrics.height + metrics.pitch) / 2.0
+    });
+    if let Some(frame) = frame
+        && let Some(folder) = folded_group_id(&frame.tab).map(GroupId::new)
+        && tree.has_folder(&folder)
+    {
+        let offset = pointer.y - top(frame);
+        let spot = if offset < metrics.height * 0.25 {
+            DropSpot::BeforeRow(frame.tab.clone())
+        } else if offset < metrics.height * 0.75 {
+            return (Some(DropSpot::Group(frame.tab.clone())), None);
+        } else {
+            DropSpot::AfterRow(frame.tab.clone())
+        };
+        return (Some(spot.clone()), Some(spot));
+    }
+    if let Some(frame) = frame.filter(|f| available(&f.tab)) {
+        let offset = pointer.y - top(frame);
+        if offset < metrics.height * 0.25 {
+            let spot = DropSpot::BeforeRow(frame.tab.clone());
+            return (Some(spot.clone()), Some(spot));
+        }
+        if offset < metrics.height * 0.75 {
+            return (Some(DropSpot::Group(frame.tab.clone())), None);
+        }
+        let tail = tree
+            .branch(&frame.tab)
+            .unwrap()
+            .iter()
+            .rfind(|row| available(&row.id))
+            .unwrap();
+        return (
+            Some(DropSpot::AfterRow(frame.tab.clone())),
+            Some(DropSpot::AfterRow(tail.id.clone())),
+        );
+    }
+    if frame.is_none()
+        && let Some(tail) = frames.iter().rfind(|f| {
+            available(&f.tab)
+                && tree
+                    .row(&f.tab)
+                    .is_some_and(|row| row.segment == source.segment)
+        })
+    {
+        let bottom = top(tail) + metrics.height;
+        let next = frames.iter().find(|f| top(f) >= bottom);
+        let end = next.map_or(f32::INFINITY, top);
+        if pointer.x >= tail.left
+            && pointer.x <= tail.left + tail.width
+            && pointer.y >= bottom
+            && pointer.y < end
+        {
+            let gap = if next.is_none() {
+                DropSpot::RowsEnd
+            } else {
+                DropSpot::AfterRow(tail.tab.clone())
+            };
+            return (Some(DropSpot::RowsEnd), Some(gap));
+        }
+    }
+    (None, None)
 }
 
 fn hand_seam_room(s: &mut ActiveDrag, pointer: Point<Pixels>, m: Metrics) -> Option<DropSpot> {
@@ -1889,7 +2034,11 @@ fn set_spot(window: &str, spot: Option<DropSpot>, over_tiles: bool, win: &mut Wi
 }
 
 fn edge_may_hop(s: &ActiveDrag) -> bool {
-    s.grip.lift.is_lifted() && !s.aim.over_tiles && s.profiles.dot.is_none() && !drags_split(s)
+    !s.carries_tree()
+        && s.grip.lift.is_lifted()
+        && !s.aim.over_tiles
+        && s.profiles.dot.is_none()
+        && !drags_split(s)
 }
 
 fn disarm_edge_over_tiles(s: &mut ActiveDrag) -> bool {
@@ -2643,6 +2792,39 @@ impl DropContext {
                 }
             }
         }
+        fn empty_heads(
+            entries: &[crate::sidebar::model::Entry],
+            pins: &mut HashMap<TabId, Option<TabPin>>,
+            folded: &mut HashMap<TabId, FoldedHead>,
+        ) {
+            for entry in entries {
+                if let crate::sidebar::model::Entry::Group {
+                    group, children, ..
+                } = entry
+                {
+                    if group.tab_ids.is_empty() {
+                        let key = drag_motion::group_row_key(&group.id);
+                        pins.insert(
+                            key.clone(),
+                            (group.pinned && group.parent_id.is_none()).then_some(TabPin::Row),
+                        );
+                        folded.insert(
+                            key.clone(),
+                            FoldedHead {
+                                first: key.clone(),
+                                last: key,
+                                members: Rc::from([]),
+                                parent: group.parent_id.clone(),
+                                collapsed: group.collapsed,
+                            },
+                        );
+                    }
+                    empty_heads(children, pins, folded);
+                }
+            }
+        }
+        empty_heads(&sections.pinned, &mut pins, &mut folded);
+        empty_heads(&sections.unpinned, &mut pins, &mut folded);
         (
             Rc::new(pins),
             Rc::new(groups),
@@ -2731,7 +2913,9 @@ impl DropContext {
             if let Some(under) = pinned_row_drop(&state, &messages) {
                 crate::press_telemetry::note_pinned_row_drop(under);
             }
-            note_drop_counts(&state, &messages);
+            if !state.carries_tree() {
+                note_drop_counts(&state, &messages);
+            }
             if let Some(pinned) = split_lane_joined(&messages, &self.pins) {
                 crate::press_telemetry::note_split_joined_lane(pinned);
             }
@@ -2773,6 +2957,34 @@ impl DropContext {
     }
 
     pub fn messages(&self, tab: &TabId, state: &ActiveDrag) -> Vec<Msg> {
+        if state.carries_tree() {
+            use ardia_state::tab_tree::TreeDrop;
+            if self.profile != state.profiles.home || !self.pins.contains_key(tab) {
+                return Vec::new();
+            }
+            let drop = match &state.aim.spot {
+                Some(DropSpot::BeforeRow(id)) => folded_group_id(id).map_or_else(
+                    || TreeDrop::Before(id.clone()),
+                    |id| TreeDrop::BeforeFolder(GroupId::new(id)),
+                ),
+                Some(DropSpot::AfterRow(id)) => folded_group_id(id).map_or_else(
+                    || TreeDrop::After(id.clone()),
+                    |id| TreeDrop::AfterFolder(GroupId::new(id)),
+                ),
+                Some(DropSpot::Group(id)) => folded_group_id(id).map_or_else(
+                    || TreeDrop::Inside(id.clone()),
+                    |id| TreeDrop::InsideFolder(GroupId::new(id)),
+                ),
+                Some(DropSpot::RowsEnd) => TreeDrop::SegmentEnd,
+                _ => return Vec::new(),
+            };
+            return vec![Msg::Store(Action::MoveTree {
+                tab: tab.clone(),
+                window: ardia_state::WindowId::new(&self.window),
+                profile: self.profile.clone(),
+                drop,
+            })];
+        }
         if let Some(pane) = state.subject.pane() {
             return self.pane_messages(tab, pane, state);
         }
@@ -3383,6 +3595,20 @@ pub fn group_drop_messages(
     spot: &DropSpot,
     members: &HashSet<TabId>,
 ) -> Vec<Msg> {
+    if let DropSpot::BeforeRow(key) | DropSpot::AfterRow(key) = spot
+        && let Some(target) = folded_group_id(key)
+        && (members.is_empty() || folded.get(key).is_some_and(|head| head.members.is_empty()))
+    {
+        return if target == group.as_str() {
+            Vec::new()
+        } else {
+            vec![Msg::Store(Action::MoveGroupBeside {
+                group,
+                target: GroupId::new(target),
+                after: matches!(spot, DropSpot::AfterRow(_)),
+            })]
+        };
+    }
     group_drop_place(order, pins, groups, folded, &group, spot, members)
         .map(|place| {
             Msg::Store(Action::MoveGroup {

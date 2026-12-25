@@ -22,6 +22,10 @@ pub enum Msg {
     Stores(Vec<Action>),
     SleepFromMenu(Vec<TabId>),
     SwitchToTab(TabId),
+    SelectSearchTab {
+        tab: TabId,
+        locate: bool,
+    },
     SplitEmpty {
         tab: TabId,
         msg: crate::content::split_empty::SplitEmptyMsg,
@@ -172,6 +176,7 @@ pub enum Msg {
     PickSuggestion(usize),
     Panel(crate::omnibox::PanelMsg),
     NewTabInGroup(GroupId),
+    NewEmptyGroup(Option<GroupId>),
     NewGroupWithTabs(Vec<TabId>),
     ConfirmClose(bool),
     ToastAction {

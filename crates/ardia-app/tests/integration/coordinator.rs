@@ -2246,6 +2246,24 @@ fn private_windows_profiles_popups_and_isolation() {
 
 #[test]
 fn hosted_windows_and_download_confirmation_questions() {
+    const CHILD: &str = "ARDIA_TEST_DOWNLOAD_CONFIRMATION_CHILD";
+    if std::env::var(CHILD).as_deref() != Ok("1") {
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "platform::coordinator::hosted_windows_and_download_confirmation_questions",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&result.stdout);
+        assert!(
+            result.status.success() && stdout.contains("1 passed"),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        return;
+    }
     let (engine, app) = hosted(false);
     let ew = app.engine_window(&app.focused_window().unwrap()).unwrap();
     engine.emit(EngineEvent::ConfirmCloseWithDownloads {

@@ -7,6 +7,7 @@ use crate::{ProfileId, TabId, WindowId};
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlacedTab {
     pub id: TabId,
+    pub parent_id: Option<TabId>,
     pub pin: Option<TabPin>,
     pub pinned_url: Option<String>,
 }
@@ -30,6 +31,7 @@ impl PartialEq for Arrangement {
                 g.color,
                 g.pinned,
                 g.tab_ids.clone(),
+                g.empty_position,
             )
         };
         self.window == other.window
@@ -54,6 +56,7 @@ impl Arrangement {
             .filter(|tab| tab.profile_id == *profile)
             .map(|tab| PlacedTab {
                 id: tab.id.clone(),
+                parent_id: tab.tree.parent_id.clone(),
                 pin: tab.pin.clone(),
                 pinned_url: tab.pinned_url.clone(),
             })
@@ -64,7 +67,11 @@ impl Arrangement {
             .filter(|g| g.window_id == *window && g.profile_id == *profile)
             .map(|g| (**g).clone())
             .collect();
-        groups.sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
+        groups.sort_by(|a, b| {
+            let a_id = (!a.tab_ids.is_empty()).then(|| a.id.as_str());
+            let b_id = (!b.tab_ids.is_empty()).then(|| b.id.as_str());
+            a_id.cmp(&b_id)
+        });
         Some(Arrangement {
             window: window.clone(),
             profile: profile.clone(),
@@ -90,13 +97,17 @@ impl Arrangement {
                 .map(|g| (g.window_id.clone(), g.profile_id.clone()))
         };
         let (window, profile) = match action {
-            Action::MoveTab { tab: id, .. } | Action::SetPin { tab: id, .. } => tab(id),
+            Action::MoveTab { tab: id, .. }
+            | Action::MoveTree { tab: id, .. }
+            | Action::ChangeTreeLevel { tab: id, .. }
+            | Action::SetPin { tab: id, .. } => tab(id),
             Action::MoveTabs { tabs, .. }
             | Action::PinTabs { tabs, .. }
             | Action::DropPinnedRows { tabs, .. }
             | Action::CreateGroup { tabs, .. }
             | Action::GroupTabs { tabs, .. }
             | Action::RemoveFromGroups { tabs }
+            | Action::RemoveSelectedFromGroups { tabs }
             | Action::AddToTileFolder { tabs, .. } => tabs.first().and_then(tab),
             Action::LeaveTileFolder { tabs } => tabs.first().and_then(tab),
             Action::DropTabsInProfile {
@@ -110,7 +121,8 @@ impl Arrangement {
             Action::AddToGroup { group: id, .. }
             | Action::DropIntoGroup { group: id, .. }
             | Action::Ungroup { group: id }
-            | Action::MoveGroup { group: id, .. } => group(id),
+            | Action::MoveGroup { group: id, .. }
+            | Action::MoveGroupBeside { group: id, .. } => group(id),
             _ => None,
         }?;
         Arrangement::of(state, &window, &profile)
@@ -130,7 +142,12 @@ impl Arrangement {
                 *id = to.clone();
             }
         };
-        self.tabs.iter_mut().for_each(|tab| swap(&mut tab.id));
+        for tab in &mut self.tabs {
+            swap(&mut tab.id);
+            if let Some(parent) = &mut tab.parent_id {
+                swap(parent);
+            }
+        }
         self.groups
             .iter_mut()
             .for_each(|g| g.tab_ids.iter_mut().for_each(swap));

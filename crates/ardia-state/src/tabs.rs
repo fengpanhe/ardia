@@ -105,9 +105,33 @@ pub use pins::{
     pin_home_address,
 };
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct TreeMeta {
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "json::lenient"
+    )]
+    pub parent_id: Option<TabId>,
+    #[serde(deserialize_with = "json::lenient")]
+    pub collapsed: bool,
+}
+
+impl TreeMeta {
+    fn is_default(&self) -> bool {
+        self.parent_id.is_none() && !self.collapsed
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Tab {
+    #[serde(
+        default,
+        skip_serializing_if = "TreeMeta::is_default",
+        deserialize_with = "json::lenient"
+    )]
+    pub tree: TreeMeta,
     pub id: TabId,
     pub window_id: WindowId,
     pub profile_id: ProfileId,
@@ -296,6 +320,7 @@ impl Tab {
 
     pub fn differs_only_in_page_details(&self, other: &Tab) -> bool {
         let Tab {
+            tree,
             id,
             window_id,
             profile_id,
@@ -332,6 +357,7 @@ impl Tab {
         !live.peek
             && !other.live.peek
             && url.is_empty() == other.url.is_empty()
+            && *tree == other.tree
             && *id == other.id
             && *window_id == other.window_id
             && *profile_id == other.profile_id
@@ -372,6 +398,7 @@ impl Tab {
             TabPage::loaded_at(&url)
         };
         Tab {
+            tree: TreeMeta::default(),
             id,
             window_id,
             profile_id,

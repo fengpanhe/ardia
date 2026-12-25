@@ -907,6 +907,9 @@ impl PaneLanding {
         window: &Window,
         cx: &mut App,
     ) -> bool {
+        if crate::sidebar::drag::is_tree_drag(&drag) {
+            return false;
+        }
         DropAim {
             ctx: &self.ctx,
             panes: &self.panes,
@@ -1020,6 +1023,10 @@ impl PaneLanding {
     }
 
     fn land_on_pane(&self, tab: &TabId, window: &mut Window, cx: &mut App) {
+        if crate::sidebar::drag::is_tree_drag(tab) {
+            self.release_held(cx);
+            return;
+        }
         if self.held.read(cx).target.is_some() {
             self.note_zone_under_band(window, cx);
         }

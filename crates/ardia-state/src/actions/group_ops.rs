@@ -217,7 +217,7 @@ impl Tx<'_> {
                     TabSnapshot {
                         pin: None,
                         last_active_at: None,
-                        ..t.live_snapshot()
+                        ..t.recovery_snapshot()
                     },
                 )
             })
@@ -235,6 +235,7 @@ impl Tx<'_> {
                 NewTab {
                     index: insert_at,
                     background: true,
+                    tree_intent: TreeIntent::PreserveRestore,
                     ..NewTab::restoring(snapshot)
                 },
             )?;
@@ -287,6 +288,7 @@ impl Tx<'_> {
         }
         let copied: HashMap<TabId, TabId> =
             sources.into_iter().zip(copies.iter().cloned()).collect();
+        self.remap_group_trees(&copied);
         let mut parents: HashMap<GroupId, GroupId> = HashMap::from([(g.id.clone(), copy.clone())]);
         for nested in groups::descendants(&self.s.groups, g.id.as_str()) {
             let Some(original) = self.s.groups.get(&nested).cloned() else {
@@ -360,6 +362,64 @@ impl Tx<'_> {
         Ok(())
     }
 
+    pub(super) fn create_empty_group(
+        &mut self,
+        window: &WindowId,
+        parent: Option<&GroupId>,
+        name: &str,
+    ) -> Result<(), ActionError> {
+        let w = self.require_window(window)?;
+        if !w.kind.shows_sidebar() || name.trim().is_empty() {
+            return Err(ActionError::Invalid(
+                "the folder needs a name and a sidebar",
+            ));
+        }
+        let parent = parent
+            .map(|id| {
+                self.s
+                    .groups
+                    .get(id)
+                    .filter(|g| {
+                        g.window_id == *window
+                            && g.profile_id == w.profile_id
+                            && groups::depth(&self.s.groups, g.id.as_str())
+                                < groups::MAX_GROUP_DEPTH
+                    })
+                    .cloned()
+                    .ok_or(ActionError::Invalid("the parent cannot hold a folder"))
+            })
+            .transpose()?;
+        let id = self.ids.group();
+        let mut group = TabGroup::new(
+            id.clone(),
+            window.clone(),
+            w.profile_id.clone(),
+            Vec::new(),
+            self.now,
+        );
+        group.name = name.trim().to_owned();
+        group.empty_position = Some(w.tab_ids.len());
+        if let Some(parent) = parent {
+            group.pinned = parent.pinned;
+            group.parent_id = Some(parent.id.clone());
+            group.empty_position = Some(
+                parent
+                    .tab_ids
+                    .last()
+                    .and_then(|last| w.tab_ids.iter().position(|id| id == last))
+                    .map(|at| at + 1)
+                    .or(parent.empty_position)
+                    .unwrap_or(w.tab_ids.len()),
+            );
+            self.group_mut(&parent.id).unwrap().collapsed = false;
+        }
+        Arc::make_mut(&mut self.s.groups).insert(id.clone(), Arc::new(group));
+        self.out.changes.note(Topics::GROUPS, false);
+        push_unique(&mut self.out.changes.groups, &id);
+        self.out.group = Some(id);
+        Ok(())
+    }
+
     pub(super) fn new_nested_group(&mut self, parent: &GroupId) -> Result<GroupId, ActionError> {
         let p = self
             .s
@@ -409,11 +469,16 @@ impl Tx<'_> {
             .cloned()
             .ok_or_else(|| ActionError::NoGroup(group.to_string()))?;
         let mut walked: HashSet<GroupId> = HashSet::from([g.id.clone()]);
-        while let Some(parent) = g
-            .parent_id
-            .as_ref()
-            .and_then(|p| self.s.groups.get(p))
-            .filter(|p| p.tab_ids.len() == g.tab_ids.len() && walked.insert(p.id.clone()))
+        while !g.tab_ids.is_empty()
+            && let Some(parent) = g
+                .parent_id
+                .as_ref()
+                .and_then(|p| self.s.groups.get(p))
+                .filter(|p| {
+                    !p.keeps_empty()
+                        && p.tab_ids.len() == g.tab_ids.len()
+                        && walked.insert(p.id.clone())
+                })
         {
             g = Arc::clone(parent);
         }
@@ -421,15 +486,23 @@ impl Tx<'_> {
             .tab_ids
             .iter()
             .filter_map(|t| self.s.tabs.get(t))
-            .map(|t| (t.id.clone(), self.page_to_record(t).snapshot()))
+            .map(|t| {
+                (
+                    t.id.clone(),
+                    TabSnapshot {
+                        tree: t.tree.clone(),
+                        ..self.page_to_record(t).snapshot()
+                    },
+                )
+            })
             .unzip();
         let private = self
             .s
             .windows
             .get(&g.window_id)
             .is_some_and(|w| w.kind == WindowKind::Incognito);
+        let descendants = groups::descendants(&self.s.groups, g.id.as_str());
         if !private && tabs.iter().any(|t| !t.url.is_empty()) {
-            let descendants = groups::descendants(&self.s.groups, g.id.as_str());
             let subtree = std::iter::once(&g.id).chain(&descendants);
             let extra = TabGroup::closed_chromium_ids(&self.s.groups, subtree);
             let nested = descendants
@@ -455,6 +528,11 @@ impl Tx<'_> {
                 .filter_map(|t| self.s.tabs.get(t))
                 .map(|t| self.page_to_record(t).history_key().to_string())
                 .collect();
+            let tree_tab_ids = if tabs.iter().any(|tab| tab.tree.parent_id.is_some()) {
+                open_tabs.clone()
+            } else {
+                Vec::new()
+            };
             let entry = ClosedGroup {
                 kind: crate::closed::ClosedKind::Group,
                 id: self.ids.entry("cg"),
@@ -462,6 +540,7 @@ impl Tx<'_> {
                 tabs,
                 tab_ids: Some(engine_ids),
                 closed_tab_ids: open_tabs,
+                tree_tab_ids,
                 nested,
                 window_id: g.window_id.clone(),
                 index: self
@@ -500,7 +579,7 @@ impl Tx<'_> {
                         .is_some_and(|t| t.profile_id == w.profile_id)
                 })
                 .all(|t| members.contains(t));
-            if all_gone {
+            if !members.is_empty() && all_gone {
                 self.new_tab(
                     &w.id,
                     NewTab {
@@ -511,6 +590,14 @@ impl Tx<'_> {
             }
         }
         self.remove_tabs_after(&members, private, pick);
+        if self.s.groups.contains_key(&g.id)
+            || descendants.iter().any(|id| self.s.groups.contains_key(id))
+        {
+            let removed: HashSet<_> = std::iter::once(g.id.clone()).chain(descendants).collect();
+            let mut remaining = (*self.s.groups).clone();
+            remaining.retain(|id, _| !removed.contains(id));
+            self.set_groups(remaining);
+        }
         Ok(())
     }
 
@@ -560,6 +647,7 @@ impl Tx<'_> {
                 NewTab {
                     background: true,
                     index: insert_at,
+                    tree_intent: TreeIntent::PreserveRestore,
                     ..NewTab::restoring(TabSnapshot {
                         pin: None,
                         profile_id: profile.clone(),
@@ -601,6 +689,13 @@ impl Tx<'_> {
                 .cloned()
                 .zip(made.iter().cloned()),
         );
+        let reopened = entry
+            .tree_tab_ids
+            .iter()
+            .cloned()
+            .zip(made.iter().cloned())
+            .collect();
+        self.remap_group_trees(&reopened);
         let mut groups = (*self.s.groups).clone();
         let mut restore_token = TabGroup::chromium_id_restorer(&groups, &entry.extra);
         let gid = TabGroup::reopened_id(&groups, &entry.group.id, self.ids);
@@ -742,6 +837,7 @@ impl Tx<'_> {
             .ok_or_else(|| ActionError::NoGroup(group.to_string()))?;
         let hides_shown = patch.shown_tab_ids.as_ref().is_some_and(Vec::is_empty);
         let pinned = patch.pinned.filter(|_| g.parent_id.is_none());
+        let names = patch.name.is_some();
         patch.apply_to(g);
         let window = g.window_id.clone();
         let tree: Vec<GroupId> = std::iter::once(group.clone())
@@ -765,6 +861,9 @@ impl Tx<'_> {
             }
             self.reorder_window(&window);
         }
+        if names && pinned.is_none() {
+            self.reorder_window(&window);
+        }
         if let Some(before) = before {
             self.with_mirrors_unpinned(&before, &group);
             self.dissolve_lone_groups(&tree);
@@ -777,14 +876,19 @@ impl Tx<'_> {
         group: GroupId,
         tabs: Vec<TabId>,
     ) -> Result<(), ActionError> {
-        let tabs = self.with_split_partners(tabs);
         let g = self
             .s
             .groups
             .get(&group)
             .cloned()
             .ok_or_else(|| ActionError::NoGroup(group.to_string()))?;
-        let joining: Vec<TabId> = tabs
+        let regular_folder = !g.pinned && g.chromium_group_id().is_none();
+        let tabs = self.with_split_partners(if regular_folder {
+            self.s.with_tab_branches(&tabs)
+        } else {
+            tabs
+        });
+        let mut joining: Vec<TabId> = tabs
             .into_iter()
             .filter(|t| {
                 self.is_listed(t)
@@ -793,22 +897,40 @@ impl Tx<'_> {
                             && tab.profile_id == g.profile_id
                             && tab.pin.is_none()
                     })
-                    && !g.tab_ids.contains(t)
+                    && if regular_folder {
+                        self.s
+                            .group_of(t.as_str())
+                            .is_none_or(|inner| inner.id != group)
+                    } else {
+                        !g.tab_ids.contains(t)
+                    }
             })
             .collect();
         if joining.is_empty() {
             return Ok(());
         }
+        let joining_set: HashSet<_> = joining.iter().cloned().collect();
+        if regular_folder && self.s.settings.tree_tabs {
+            joining = self.s.windows[&g.window_id]
+                .tab_ids
+                .iter()
+                .filter(|id| joining_set.contains(*id))
+                .cloned()
+                .collect();
+        }
         if g.pinned {
             self.home_pinned_members(&joining);
         }
-        let mut next = groups::leave_groups(&self.s.groups, &joining.iter().cloned().collect());
+        let keep = std::iter::once(group.clone())
+            .chain(groups::ancestors(&self.s.groups, group.as_str()))
+            .collect();
+        let mut next = groups::leave_groups_keeping(&self.s.groups, &joining_set, &keep);
         let Some(target) = next.get_mut(&group) else {
             return Err(ActionError::NoGroup(group.to_string()));
         };
-        Arc::make_mut(target)
-            .tab_ids
-            .extend(joining.iter().cloned());
+        let target = Arc::make_mut(target);
+        target.tab_ids.retain(|id| !joining_set.contains(id));
+        target.tab_ids.extend(joining.iter().cloned());
         groups::hold_in_ancestors(&mut next, &group, &joining);
         self.set_groups(next);
         let order = self
@@ -820,20 +942,78 @@ impl Tx<'_> {
         let block: Vec<TabId> = g
             .tab_ids
             .iter()
+            .filter(|id| !joining_set.contains(*id))
             .chain(joining.iter())
             .filter(|t| order.contains(t))
             .cloned()
             .collect();
+        let empty_at = g
+            .tab_ids
+            .is_empty()
+            .then(|| g.empty_slot(&self.s.groups, &order));
         if let Some(w) = self.window_mut(&g.window_id) {
-            w.tab_ids = groups::place_block(&w.tab_ids, &block);
+            if let Some(at) = empty_at {
+                let at = at
+                    - order[..at]
+                        .iter()
+                        .filter(|id| joining_set.contains(*id))
+                        .count();
+                w.tab_ids.retain(|id| !joining_set.contains(id));
+                w.tab_ids.splice(at..at, joining);
+            } else {
+                w.tab_ids = groups::place_block(&w.tab_ids, &block);
+            }
         }
         self.reorder_window(&g.window_id);
         Ok(())
     }
 
+    pub(super) fn remember_emptied_folders(&mut self, removing: &HashSet<TabId>) {
+        let folders: Vec<_> = self
+            .s
+            .groups
+            .values()
+            .filter(|g| {
+                g.has_folder_name()
+                    && !g.keeps_empty()
+                    && !g.tab_ids.is_empty()
+                    && g.tab_ids.iter().all(|tab| removing.contains(tab))
+            })
+            .filter_map(|g| {
+                let first = g.tab_ids.first()?;
+                let at = self
+                    .s
+                    .windows
+                    .get(&g.window_id)?
+                    .tab_ids
+                    .iter()
+                    .position(|id| id == first)?;
+                Some((g.id.clone(), at))
+            })
+            .collect();
+        for (folder, at) in folders {
+            self.group_mut(&folder).unwrap().empty_position = Some(at);
+        }
+    }
+
     pub(super) fn remove_from_groups(&mut self, tabs: Vec<TabId>) -> Result<(), ActionError> {
+        self.remove_group_members(self.with_split_partners(tabs), false)
+    }
+
+    pub(super) fn remove_selected_from_groups(
+        &mut self,
+        tabs: Vec<TabId>,
+    ) -> Result<(), ActionError> {
+        self.remove_group_members(tabs, true)
+    }
+
+    fn remove_group_members(
+        &mut self,
+        tabs: Vec<TabId>,
+        user_removal: bool,
+    ) -> Result<(), ActionError> {
         let mut leaving: IndexMap<GroupId, Vec<TabId>> = IndexMap::new();
-        for tab in self.with_split_partners(tabs) {
+        for tab in tabs {
             if let Some(group) = self.s.group_of(tab.as_str()) {
                 leaving.entry(group.id.clone()).or_default().push(tab);
             }
@@ -848,6 +1028,11 @@ impl Tx<'_> {
                 .filter(|t| !out.contains(t))
                 .cloned()
                 .collect();
+            if user_removal && kept.is_empty() && g.has_folder_name() && !g.keeps_empty() {
+                let order = &self.s.windows[&g.window_id].tab_ids;
+                let at = order.iter().position(|tab| Some(tab) == g.tab_ids.first());
+                self.group_mut(&group).unwrap().empty_position = at;
+            }
             let mut next = (*self.s.groups).clone();
             match kept.last().cloned() {
                 Some(last) => {
@@ -867,6 +1052,9 @@ impl Tx<'_> {
                             .map_or(w.tab_ids.len(), |i| i + 1);
                         w.tab_ids.splice(at..at, moving);
                     }
+                }
+                None if self.s.groups[&group].keeps_empty() => {
+                    Arc::make_mut(next.get_mut(&group).unwrap()).tab_ids.clear();
                 }
                 None => {
                     let was = next.clone();

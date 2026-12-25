@@ -63,6 +63,18 @@ pub struct ClosedTab {
         deserialize_with = "json::lenient"
     )]
     pub close_batch: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "json::lenient"
+    )]
+    pub branch_root: Option<TabId>,
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "json::lenient"
+    )]
+    pub branch_children: Vec<SurvivingBranchChild>,
     #[serde(default, deserialize_with = "json::lenient")]
     pub window_id: WindowId,
     #[serde(default, deserialize_with = "json::lenient")]
@@ -107,7 +119,20 @@ pub struct ClosedTab {
     pub extra: Fields,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SurvivingBranchChild {
+    pub tab: TabId,
+    pub previous_parent: TabId,
+    pub promoted_parent: Option<TabId>,
+}
+
 impl ClosedTab {
+    pub fn branch_batch(&self) -> Option<&str> {
+        self.branch_root.as_ref()?;
+        self.close_batch.as_deref()
+    }
+
     pub fn row_is_valid(row: &Value) -> bool {
         row.as_object().is_some_and(|f| {
             json::string(f.get("id")) && f.get("tab").is_some_and(TabSnapshot::row_is_valid)
@@ -410,6 +435,12 @@ pub struct ClosedGroup {
     pub tab_ids: Option<Vec<String>>,
     #[serde(skip)]
     pub closed_tab_ids: Vec<TabId>,
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "json::lenient"
+    )]
+    pub tree_tab_ids: Vec<TabId>,
     #[serde(
         default,
         skip_serializing_if = "Vec::is_empty",
@@ -733,6 +764,7 @@ pub struct ClearedTabs {
     pub entries: Vec<ClosedTab>,
     pub closed_entry_ids: Vec<EntryId>,
     pub tab_order: Vec<TabId>,
+    pub trees: std::collections::HashMap<TabId, crate::tabs::TreeMeta>,
     pub groups: Vec<TabGroup>,
     pub splits: Vec<SplitView>,
     pub selected: Option<TabId>,
@@ -763,7 +795,7 @@ pub fn window_fingerprint(
                 .is_none_or(|t| t.profile_id == *profile)
         })
         .map(|id| match state.tab(id.as_str()) {
-            Some(t) => format!("{id} {:?}", t.pin),
+            Some(t) => format!("{id} {:?} {:?}", t.pin, t.tree),
             None => id.to_string(),
         })
         .collect();

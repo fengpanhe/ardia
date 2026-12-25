@@ -46,6 +46,16 @@ pub struct NewTab {
     pub opens_split: bool,
     pub container: Option<ContainerId>,
     pub by_page: bool,
+    pub tree_intent: TreeIntent,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum TreeIntent {
+    #[default]
+    Root,
+    FromPage,
+    ChildOf(TabId),
+    PreserveRestore,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -126,8 +136,29 @@ pub enum Action {
         window: WindowId,
         tab: NewTab,
     },
+    ToggleTabBranch {
+        tab: TabId,
+    },
+    CollapseOtherTabTrees {
+        window: WindowId,
+        profile: ProfileId,
+    },
+    MoveTree {
+        tab: TabId,
+        window: WindowId,
+        profile: ProfileId,
+        drop: crate::tab_tree::TreeDrop,
+    },
+    ChangeTreeLevel {
+        tab: TabId,
+        level: crate::tab_tree::TreeLevel,
+    },
     ActivateTab {
         tab: TabId,
+    },
+    ActivateSearchTab {
+        tab: TabId,
+        locate: bool,
     },
     SelectTabAt {
         window: WindowId,
@@ -136,6 +167,16 @@ pub enum Action {
     CycleTab {
         window: WindowId,
         delta: i32,
+    },
+    CloseTabBranch {
+        tab: TabId,
+        descendants_only: bool,
+    },
+    CloseBranchTabs {
+        root: TabId,
+        tabs: Vec<TabId>,
+        last_closes_window: bool,
+        original_tree: Vec<(TabId, crate::tabs::TreeMeta)>,
     },
     CloseTabs {
         tabs: Vec<TabId>,
@@ -347,6 +388,9 @@ pub enum Action {
     RemoveFromGroups {
         tabs: Vec<TabId>,
     },
+    RemoveSelectedFromGroups {
+        tabs: Vec<TabId>,
+    },
     Ungroup {
         group: GroupId,
     },
@@ -358,6 +402,11 @@ pub enum Action {
     },
     DuplicateGroup {
         group: GroupId,
+    },
+    CreateEmptyGroup {
+        window: WindowId,
+        parent: Option<GroupId>,
+        name: String,
     },
     NewNestedGroup {
         parent: GroupId,
@@ -421,6 +470,11 @@ pub enum Action {
     SplitLinkTab {
         tab: TabId,
         page: TabId,
+    },
+    MoveGroupBeside {
+        group: GroupId,
+        target: GroupId,
+        after: bool,
     },
     MoveGroup {
         group: GroupId,

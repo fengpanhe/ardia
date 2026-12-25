@@ -39,6 +39,7 @@ pub enum Custom {
     SleepingTabs,
     NewTabOpens,
     NewTabPosition,
+    TreeTabIndent,
     LinksInLittleArdia,
     PeekOtherSites,
     CleanUp,
